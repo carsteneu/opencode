@@ -166,8 +166,9 @@ const themeContext = createSimpleContext({
         if (override === "system") untrack(refreshPalette)
         return
       }
-      const theme = config.theme?.name
-      if (!theme) return
+      // Clearing the configured name falls back to the default theme, as a fresh start would.
+      const theme = config.theme?.name || "opencode"
+      if (store.active === theme) return
       setStore("active", theme)
       if (theme === "system") refreshPalette()
     })
@@ -343,6 +344,7 @@ const themeContext = createSimpleContext({
     const current = createComponentTheme(tokens)
 
     createEffect(() => renderer.setBackgroundColor(tokens().background.base))
+    createEffect(() => renderer.setSelectionColors(tokens().background.selection, tokens().text.selection))
 
     const currentSyntax = createSyntaxStyleMemo(() => generateSyntax(tokens(), renderer.nativeScene))
     const service: Themes = {

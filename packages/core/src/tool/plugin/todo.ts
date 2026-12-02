@@ -3,6 +3,7 @@ export * as TodoTool from "./todo.js"
 import { ToolFailure } from "@opencode/ai/effect"
 import type { Context } from "@opencode/plugin/effect/plugin"
 import { Effect, Schema } from "effect"
+import { App } from "../../app.js"
 import { Config } from "../../config.js"
 import { ConfigEntryObserver } from "../../config/plugin/entry-observer.js"
 import { Flag } from "../../flag.js"
@@ -48,11 +49,13 @@ export const Plugin = {
     const permission = yield* Permission.Service
     // Internal plugins are not re-run on config changes, so reload the tool transform instead.
     const loaded = yield* ConfigEntryObserver.observe(config, ctx.event, ctx.tool.reload())
-    const flags = yield* Flag.Service
+    const app = yield* App.Service
+    const overrides = yield* Flag.Overrides
     // On by default in this fork, including in release builds: the todo list is part of the workflow people
-    // came from v1 for. `experimental.todo: false` or `OPENCODE_FLAGS=-todo` still turns it off.
+    // came from v1 for. `experimental.todo: false` or `OPENCODE_FLAGS=-todo` still turns it off. Resolving
+    // from the observed entries keeps the answer in step with the reload, not with the flag service's own one.
     const enabled = () => {
-      const state = flags.resolve(loaded.entries).todo
+      const state = Flag.resolve({ entries: loaded.entries, channel: app.channel, overrides }).todo
       return state.source === "default" ? true : state.enabled
     }
 

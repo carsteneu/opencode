@@ -6,6 +6,7 @@ import { App } from "@opencode/core/app"
 import { Bus } from "@opencode/core/bus"
 import { Config } from "@opencode/core/config"
 import { Credential } from "@opencode/core/credential"
+import { EnvironmentHost } from "@opencode/core/environment/host"
 import { Flag } from "@opencode/core/flag"
 import { Form } from "@opencode/core/form"
 import { Integration } from "@opencode/core/integration"
@@ -23,7 +24,9 @@ import { hostEnvironmentLayer } from "./fixture/environment"
 import { location } from "./fixture/location"
 import { withTempDir } from "./fixture/tmpdir"
 
-const poolLayer = McpPool.layer.pipe(Layer.provide(LayerNode.compile(CrossSpawnSpawner.node)))
+const poolLayer = McpPool.layer.pipe(
+  Layer.provide(LayerNode.compile(LayerNode.group([CrossSpawnSpawner.node, EnvironmentHost.node]))),
+)
 
 const fixture = path.join(import.meta.dir, "fixture/mcp-reconnect-stdio.ts")
 

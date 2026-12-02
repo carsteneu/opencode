@@ -49,6 +49,7 @@ test("reasoning follows the markdown setting, also when it changes", async () =>
                 mutatePending: async () => true,
                 pendingDelivery: () => undefined,
                 sessionRunning: () => false,
+                find: { pattern: () => undefined, current: () => undefined, counted: () => {}, located: () => {} },
               }}
             >
               <ReasoningBody content={thought} streaming={false} sourceStreaming={false} />

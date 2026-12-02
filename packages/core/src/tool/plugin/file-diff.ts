@@ -20,6 +20,9 @@ export function fileDiff(
   if (before.length + after.length > MAX_DIFF_INPUT_CODE_UNITS || oldLines + newLines > MAX_DIFF_LINE_TOKENS)
     return coarse(file, before, after, status, oldLines, newLines)
 
+  // Within the budget, a change from or to an empty file is the patch without diffing.
+  if (before === "" || after === "") return whole(file, before, after, status)
+
   const structured = structuredPatch(file, file, before, after, undefined, undefined, { timeout: DIFF_TIMEOUT_MS })
   if (!structured) return coarse(file, before, after, status, oldLines, newLines)
 
@@ -46,6 +49,28 @@ function coarse(
     status,
     additions: before === after ? 0 : newLines,
     deletions: before === after ? 0 : oldLines,
+  }
+}
+
+// A change from or to an empty file is every line added or removed: the patch `structuredPatch` would build, without
+// diffing.
+function whole(file: string, before: string, after: string, status: typeof FileDiff.Info.Type.status) {
+  const header = `Index: ${file}\n${"=".repeat(67)}\n--- ${file}\n+++ ${file}\n`
+  const added = before === ""
+  const text = added ? after : before
+  if (text === "") return { file, patch: header, status, additions: 0, deletions: 0 }
+  const sign = added ? "+" : "-"
+  const ended = text.endsWith("\n")
+  const body = ended ? text.slice(0, -1) : text
+  let count = 1
+  for (let index = body.indexOf("\n"); index !== -1; index = body.indexOf("\n", index + 1)) count++
+  const range = added ? `@@ -0,0 +1,${count} @@` : `@@ -1,${count} +0,0 @@`
+  return {
+    file,
+    patch: `${header}${range}\n${sign}${body.replaceAll("\n", "\n" + sign)}\n${ended ? "" : "\\ No newline at end of file\n"}`,
+    status,
+    additions: added ? count : 0,
+    deletions: added ? 0 : count,
   }
 }
 
