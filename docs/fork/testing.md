@@ -60,8 +60,14 @@ Behaviour worth pinning explicitly, because a silent change hides here:
   lock is released, that it gives up inside its budget, and that a non-lock error is not retried. The fork's
   implementation lives in `packages/core/src/database/lock-retry.ts`, with the tests in
   `test/sqlite-lock-retry.test.ts`.
-- **Transactions keep their own ownership.** A statement inside a transaction is not retried on its own; the owner
-  rolls back and retries the transaction.
+- **Transactions are not covered, and the document used to say the opposite.** The retry proxy wraps
+  statement methods, `unsafe(...)`, `safe` and the callable client, so a statement drizzle issues inside a
+  transaction is retried like any other. The transaction *boundary* is not: `withTransaction` drives
+  `BEGIN`/`COMMIT`/`ROLLBACK` on the connection it leased, outside the proxy, so with `busy_timeout = 0` a
+  `BEGIN` on a database another process holds fails at once instead of waiting. Nothing rolls back and
+  retries the transaction; a boot-time migration racing another process therefore fails rather than waits.
+  Pin whichever behaviour you want with a transaction case in `test/sqlite-lock-retry.test.ts` before
+  changing the proxy's method list.
 - **Migration resolution.** The registry must still name the fork migration ahead of upstream's, and a fresh
   database must reach the same schema as a migrated one (compare `pragma_table_info` and `sqlite_master`, not
   `dump`).

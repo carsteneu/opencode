@@ -48,7 +48,9 @@ describe("TestDatabase", () => {
       const expected = yield* read.pipe(Effect.provide(migrated))
       expect(expected).toEqual({
         foreign_keys: 1,
-        busy_timeout: 5000,
+        // This fork keeps the busy handler off and retries locked statements cooperatively instead
+        // (see LockRetry), so upstream's 5000 ms wait would stall the event loop here.
+        busy_timeout: 0,
         journal_mode: "memory",
         synchronous: 1,
         cache_size: -64000,
