@@ -36,7 +36,11 @@ const environment = {
 
 const child = Bun.spawn({
   // The 30s default timeout matches cli and tui; npm.test's Git package installs ran past Bun's 5s default on Windows.
-  cmd: [process.execPath, "test", "--only-failures", "--timeout=30000", ...process.argv.slice(2)],
+  // `--isolate` gives each file a fresh global object. Without it, process-global state leaks between files:
+  // a plugin runtime installed by one test and Location node bindings cached by another make later graphs
+  // resolve without the replacements their harness supplies, which surfaced as "Unbound layer node:
+  // @opencode/Location" across every MCP test once v2.4.5 rewrote that harness.
+  cmd: [process.execPath, "test", "--isolate", "--only-failures", "--timeout=30000", ...process.argv.slice(2)],
   env: environment,
   stdin: "inherit",
   stdout: "inherit",
