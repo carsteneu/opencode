@@ -6,8 +6,8 @@ const complete = {
   draft: false,
   prerelease: true,
   assets: [
-    { name: "opencode-linux-x64", browser_download_url: "https://example.test/binary" },
-    { name: "opencode-linux-x64.sha256", browser_download_url: "https://example.test/binary.sha256" },
+    { name: "opencode-linux-x64.tar.gz", browser_download_url: "https://example.test/binary.tar.gz" },
+    { name: "opencode-linux-x64.tar.gz.sha256", browser_download_url: "https://example.test/binary.tar.gz.sha256" },
   ],
 }
 
@@ -19,7 +19,7 @@ describe("fork release contract", () => {
     // place that has to be changed deliberately.
     expect(ForkRelease.repository).toBe("carsteneu/opencode")
     expect(ForkRelease.channel).toBe("patched")
-    expect(ForkRelease.asset("linux", "x64")).toBe("opencode-linux-x64")
+    expect(ForkRelease.asset("linux", "x64")).toBe("opencode-linux-x64.tar.gz")
     expect(ForkRelease.version("2.0.26-patched.1")).toBe("2.0.26-patched.1")
     expect(ForkRelease.url("https://github.com/release/asset")).toBeString()
   })
@@ -37,9 +37,21 @@ describe("fork release contract", () => {
   })
 
   test("names the asset pair for the published platform", () => {
-    expect(ForkRelease.asset("linux", "x64")).toBe("opencode-linux-x64")
+    expect(ForkRelease.asset("linux", "x64")).toBe("opencode-linux-x64.tar.gz")
     expect(ForkRelease.asset("darwin", "arm64")).toBeUndefined()
-    expect(ForkRelease.checksumAsset("opencode-linux-x64")).toBe("opencode-linux-x64.sha256")
+    expect(ForkRelease.checksumAsset("opencode-linux-x64.tar.gz")).toBe("opencode-linux-x64.tar.gz.sha256")
+  })
+
+  test("ships a compressed asset and still accepts the raw one it replaced", () => {
+    // The executable alone is past the updater's 256 MiB download cap, so the published
+    // asset is a gzipped tar. The raw name stays installable for older releases, and an
+    // old client that knows only the raw name refuses the archive instead of writing it
+    // over its own binary.
+    expect(ForkRelease.assetCandidates("linux", "x64")).toEqual(["opencode-linux-x64.tar.gz", "opencode-linux-x64"])
+    expect(ForkRelease.assetCandidates("darwin", "arm64")).toEqual([])
+    expect(ForkRelease.isArchive("opencode-linux-x64.tar.gz")).toBe(true)
+    expect(ForkRelease.isArchive("opencode-linux-x64")).toBe(false)
+    expect(ForkRelease.archiveMember("opencode-linux-x64.tar.gz")).toBe("opencode-linux-x64")
   })
 
   test("owns the checksum sidecar format", () => {

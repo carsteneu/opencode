@@ -604,6 +604,28 @@ const make = Effect.gen(function* () {
     })
   })
 
+  // The published asset is an archive, so the executable is one member inside it. Reading the
+  // member out of the bytes keeps the download path the only thing that touches the network
+  // and leaves nothing to clean up on a failure.
+  const unpack = Effect.fnUntraced(function* (bytes: Uint8Array, member: string) {
+    const failure = (detail: string, cause?: unknown) =>
+      new UpgradeError(
+        {
+          title: "Could not unpack the patched release",
+          detail,
+          retry: "Try again later; the installed OpenCode was left unchanged.",
+        },
+        cause === undefined ? undefined : { cause },
+      )
+    const files = yield* Effect.tryPromise({
+      try: () => new Bun.Archive(bytes).files(),
+      catch: (cause) => failure(`The download is not a readable archive: ${errorDetail(cause)}`, cause),
+    })
+    const found = files.get(member)
+    if (!found) return yield* Effect.fail(failure(`The archive does not contain ${member}.`))
+    return new Uint8Array(yield* Effect.promise(() => found.arrayBuffer()))
+  })
+
   // Downloads beside the target and renames over it only after the checksum and
   // a version probe pass, so a failed update leaves the installed binary alone.
   const upgradeFork = Effect.fnUntraced(
@@ -659,16 +681,25 @@ const make = Effect.gen(function* () {
                 retry: "Check the version, then run opencode upgrade again.",
               }),
             )
-          const checksum = release.assets.find((item) => item.name === ForkRelease.checksumAsset(binary))
-          const asset = release.assets.find((item) => item.name === binary)
-          if (!checksum || !asset)
+          // Newest contract first: the compressed pair, then the raw pair older releases carry.
+          // A release with neither is refused rather than half-installed.
+          const published = ForkRelease.assetCandidates()
+            .map((name) => ({
+              name,
+              asset: release.assets.find((item) => item.name === name),
+              checksum: release.assets.find((item) => item.name === ForkRelease.checksumAsset(name)),
+            }))
+            .find((candidate) => candidate.asset !== undefined && candidate.checksum !== undefined)
+          if (!published)
             return yield* Effect.fail(
               new UpgradeError({
                 title: "Patched release is incomplete",
-                detail: `${target} is missing ${binary} or ${ForkRelease.checksumAsset(binary)}.`,
+                detail: `${target} carries no ${ForkRelease.assetCandidates().join(" / ")} pair.`,
                 retry: "Try again later.",
               }),
             )
+          const checksum = published.checksum!
+          const asset = published.asset!
 
           const expected = ForkRelease.checksumDigest(
             new TextDecoder().decode(
@@ -693,11 +724,16 @@ const make = Effect.gen(function* () {
               return yield* Effect.fail(
                 new UpgradeError({
                   title: "Patched release checksum does not match",
-                  detail: `The downloaded ${binary} does not match its published checksum.`,
+                  detail: `The downloaded ${published.name} does not match its published checksum.`,
                   retry: "Try again later; the installed OpenCode was left unchanged.",
                 }),
               )
-            yield* fs.writeFile(temporary, bytes, { flag: "wx" })
+            // The checksum covers the published asset, so it is verified above; the member is
+            // read straight out of the archive instead of unpacking to disk first.
+            const contents = ForkRelease.isArchive(published.name)
+              ? yield* unpack(bytes, ForkRelease.archiveMember(published.name))
+              : bytes
+            yield* fs.writeFile(temporary, contents, { flag: "wx" })
             yield* fs.chmod(temporary, 0o755)
             const probe = yield* exec([temporary, "--version"]).pipe(Effect.orElseSucceed(() => undefined))
             const reported = probe === undefined ? undefined : reportedVersion(probe.stdout)

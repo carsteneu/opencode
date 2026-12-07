@@ -87,7 +87,7 @@ describe("the contract does not carry the retired marker", () => {
 
   test("the published shape is the one the mandate names", () => {
     expect(ForkRelease.channel).toBe("patched")
-    expect(ForkRelease.asset("linux", "x64")).toBe("opencode-linux-x64")
+    expect(ForkRelease.asset("linux", "x64")).toBe("opencode-linux-x64.tar.gz")
     expect(ForkRelease.version("2.0.26-patched.1")).toBe("2.0.26-patched.1")
   })
 })
@@ -101,24 +101,31 @@ describe.skipIf(ref === undefined)(`the shared channel against the frozen 1.x li
     expect(fence.test("1.18.34-patched.220")).toBe(true)
   })
 
-  test("the asset pair is exactly the one the 1.x line selects", () => {
-    const asset = ForkRelease.asset("linux", "x64")!
-    expect(asset).toBe(v1AssetName())
-    expect(ForkRelease.checksumAsset(asset)).toBe(`${v1AssetName()}.sha256`)
+  test("1.x selects the raw name, which new releases no longer publish", () => {
+    // The executable alone is past the 2.x updater's 256 MiB download cap, so the asset is a
+    // gzipped tar now. 1.x has no such cap and selects by the raw name, so a 1.x install can
+    // still reach every release that carries it and none that does not: it stays on the last
+    // raw release instead of failing. Reintroducing the raw asset would restore that path and
+    // cost its full size per release.
+    expect(ForkRelease.asset("linux", "x64")).toBe("opencode-linux-x64.tar.gz")
+    expect(ForkRelease.assetCandidates("linux", "x64")).toContain(v1AssetName())
+    expect(ForkRelease.assetCandidates("linux", "x64")[0]).not.toBe(v1AssetName())
   })
 
   test("the 1.x selector accepts a published 2.x release out of a mixed listing", () => {
-    const asset = ForkRelease.asset()
-    if (!asset) return
+    const legacy = ForkRelease.assetCandidates().find((name) => name === v1AssetName())
+    if (!legacy) return
     const accepted = v1Select([
-      release("1.18.34-patched.220", [asset, `${asset}.sha256`]),
-      release("1.18.32-patched.172", [asset, `${asset}.sha256`]),
-      release("2.0.26-patched.1", [asset, `${asset}.sha256`]),
+      release("1.18.34-patched.220", [legacy, `${legacy}.sha256`]),
+      release("1.18.32-patched.172", [legacy, `${legacy}.sha256`]),
+      release("2.0.26-patched.1", [legacy, `${legacy}.sha256`]),
     ])
     expect(accepted).toContain("2.0.26-patched.1")
     // 1.x ranks the accepted list with semver.rcompare, which orders by major number
     // first. Ours carries the highest major, so 1.x selects it.
     expect(Math.max(...accepted.map((tag) => Number(tag.split(".")[0])))).toBe(2)
+    // A release that carries only the compressed pair is invisible to that selector.
+    expect(v1Select([release("2.5.0-patched.1", [ForkRelease.asset()!, `${ForkRelease.asset()!}.sha256`])])).toEqual([])
   })
 
   test("the retired v2patched shape is reachable from neither client", () => {

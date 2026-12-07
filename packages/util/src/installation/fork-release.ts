@@ -11,8 +11,14 @@ export * as ForkRelease from "./fork-release.js"
  *   repository  carsteneu/opencode
  *   channel     patched
  *   tag         <x.y.z>-patched.<n>           e.g. 2.0.26-patched.1
- *   assets      opencode-linux-x64            raw binary
- *               opencode-linux-x64.sha256     "<hex>  opencode-linux-x64"
+ *   assets      opencode-linux-x64.tar.gz     gzipped tar with one member,
+ *                                             opencode-linux-x64, the binary
+ *               opencode-linux-x64.tar.gz.sha256   "<hex>  opencode-linux-x64.tar.gz"
+ *
+ * The binary is shipped compressed because the updater caps a download at 256 MiB
+ * and the executable alone is past that; the archive is about half the size. An
+ * older client that only knows the raw name finds no asset pair and refuses
+ * cleanly instead of writing an archive over its own binary.
  *
  * Sharing the channel and ordering it by version has two consequences that are
  * accepted deliberately, not oversights:
@@ -44,10 +50,32 @@ export function version(input: string) {
   return input.trim().match(tagPattern)?.[1]
 }
 
-/** Raw binary asset for a platform, or undefined when the fork does not build it. */
+/** Compressed release asset for a platform, or undefined when the fork does not build it. */
 export function asset(platform: string = process.platform, arch: string = process.arch) {
   if (platform !== "linux" || arch !== "x64") return undefined
-  return "opencode-linux-x64"
+  return "opencode-linux-x64.tar.gz"
+}
+
+// Releases published before the binary was compressed carry the raw executable under this
+// name. An updater that knows both forms still installs them; an old updater that knows only
+// this one refuses the compressed pair instead of unpacking nothing.
+const legacyAsset = "opencode-linux-x64"
+
+/** Names an installed updater accepts, newest contract first. */
+export function assetCandidates(platform: string = process.platform, arch: string = process.arch) {
+  const current = asset(platform, arch)
+  if (!current) return []
+  return [current, legacyAsset]
+}
+
+/** Whether an asset holds an archive that has to be unpacked before it can be installed. */
+export function isArchive(binary: string) {
+  return binary.endsWith(".tar.gz")
+}
+
+/** Member inside the archive that becomes the executable. */
+export function archiveMember(binary: string) {
+  return binary.replace(/\.tar\.gz$/, "")
 }
 
 /** The SHA-256 sidecar asset that belongs to a binary asset. */

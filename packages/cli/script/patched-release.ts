@@ -130,7 +130,13 @@ const binary = path.join(output, asset)
 const checksum = path.join(output, checksumAsset)
 await rm(output, { recursive: true, force: true })
 await mkdir(output, { recursive: true })
-await Bun.write(binary, Bun.file(path.join(packageDir, "dist/cli-linux-x64/bin/opencode")))
+
+// Shipped compressed: the executable alone is past the updater's 256 MiB download cap.
+// Bun's archive writer took a Bun.file source as an empty member, so the bytes are read in.
+const executableBytes = await Bun.file(path.join(packageDir, "dist/cli-linux-x64/bin/opencode")).bytes()
+const tar = await new Bun.Archive({ [ForkRelease.archiveMember(asset)]: new Blob([executableBytes]) }).blob()
+const packed = Bun.gzipSync(new Uint8Array(await tar.arrayBuffer()))
+await Bun.write(binary, packed)
 await chmod(binary, 0o755)
 
 const hash = new Bun.CryptoHasher("sha256")
