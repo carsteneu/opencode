@@ -157,7 +157,9 @@ describe("Flag-driven tool reloads", () => {
       })
       yield* drain
       const initial = builds.count
-      expect((yield* tools.list()).map((tool) => tool.id)).not.toContain(TodoTool.name)
+      // This fork keeps todo on by default (see tool/plugin/todo.ts), where upstream lists it only
+      // after `experimental.todo: true`.
+      expect((yield* tools.list()).map((tool) => tool.id)).toContain(TodoTool.name)
       expect((yield* tools.list()).map((tool) => tool.id)).not.toContain(CancelTool.name)
       expect((yield* toolDefinitions(tools)).map((tool) => tool.name)).toContain("websearch")
 
@@ -187,7 +189,7 @@ describe("Flag-driven tool reloads", () => {
       yield* bus.publish(Event.Updated, {})
       yield* drain
       expect(builds.count).toBe(initial + 2)
-      expect((yield* tools.list()).map((tool) => tool.id)).not.toContain(TodoTool.name)
+      expect((yield* tools.list()).map((tool) => tool.id)).toContain(TodoTool.name)
       expect((yield* toolDefinitions(tools)).map((tool) => tool.name)).toContain("websearch")
     }).pipe(Effect.provideService(Flag.Overrides, undefined)),
   )
