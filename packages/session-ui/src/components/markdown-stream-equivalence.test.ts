@@ -202,6 +202,7 @@ function streamDocument(text: string, deltas: string[], strict = true) {
     const next = project(before, current, true)
 
     expect(next.text, `lost text at step ${index}`).toBe(current)
+
     if (strict) expect(next.blocks, `diverged from the full re-lex at step ${index}`).toEqual(stream(current, true))
 
     steps.push({ index, text: current, previous: before, next })

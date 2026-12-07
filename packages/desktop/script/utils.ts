@@ -12,7 +12,7 @@ const channels = ["dev", "beta", "prod", "special"] as const
 export type Channel = (typeof channels)[number]
 
 export function isChannel(value: string | undefined): value is Channel {
-  return channels.includes(value as Channel)
+  return channels.some((channel) => channel === value)
 }
 
 export function resolveChannel(): Channel {

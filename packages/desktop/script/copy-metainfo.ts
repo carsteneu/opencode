@@ -1,4 +1,4 @@
-import { isChannel, resolveChannel } from "./utils"
+import { isChannel, resolveChannel, type Channel } from "./utils"
 
 const arg = process.argv[2]
 
@@ -6,7 +6,7 @@ const channel = isChannel(arg) ? arg : resolveChannel()
 
 const appId = channel === "prod" ? "ai.opencode.desktop" : `ai.opencode.desktop.${channel}`
 
-const productNames: Record<string, string> = { prod: "OpenCode", special: "OCSpecial" }
+const productNames: Partial<Record<Channel, string>> = { prod: "OpenCode", special: "OCSpecial" }
 
 const productName = productNames[channel] ?? `OpenCode ${channel.charAt(0).toUpperCase() + channel.slice(1)}`
 

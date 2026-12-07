@@ -67,6 +67,7 @@ if (!app && os === "win") {
 // scalars are valid YAML.
 async function writeUpdateConfig(resources: string) {
   const name: string = (await Bun.file("package.json").json()).name
+
   const config = {
     ...getConfig().publish,
     updaterCacheDirName: `${name.replace(/[/\\:*?"<>|]/g, "").toLowerCase()}-updater`,
