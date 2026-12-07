@@ -7,10 +7,12 @@ import { awaitPlugins, response } from "../location"
 
 // Skills are registered by plugins (packages/core/src/plugin/skill.ts adds the
 // builtin opencode and report skills), so a cold location must wait for
-// activation before it can answer. The wait is also a policy boundary: the
-// policy plugin removes skills that `skill.use` denies
-// (packages/core/src/config/plugin/policy.ts), so answering before activation
-// would list a denied skill and, worse, serve its content. That puts both
+// activation before it can answer. That ordering is also what keeps the managed
+// policy effective: the policy plugin removes skills that `skill.use` denies
+// (packages/core/src/config/plugin/policy.ts), so answering before it has run
+// would list a denied skill — and, worse, serve its content. The wait orders the
+// answer after activation; it cannot cover a policy plugin that fails to load at
+// all, which disables managed policy for every endpoint alike. That puts both
 // skill.list and skill.file in the documented wait set next to model, provider,
 // generate, voice and websearch.
 export const SkillHandler = HttpApiBuilder.group(Api, "server.skill", (handlers) =>

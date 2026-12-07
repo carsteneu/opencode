@@ -2188,6 +2188,10 @@ async function wait(check: () => boolean) {
   }
 }
 
+// The store batches streamed deltas and flushes them on a microtask (see data.ts accumulateDelta),
+// so a test that reads the store between two awaits must let that flush run first.
+const settled = () => new Promise<void>((resolve) => queueMicrotask(() => resolve())).then(() => Promise.resolve())
+
 test("a text or reasoning part already open when its message was read waits for its full text", async () => {
   const listeners = new Set<Parameters<CreateDataInput["event"]["listen"]>[0]>()
   const api = OpenCode.make({
@@ -2241,6 +2245,7 @@ test("a text or reasoning part already open when its message was read waits for 
     await setup.data.session.message.sync("ses_midstream")
     emit("session.reasoning.delta", { delta: "nking" })
     emit("session.text.delta", { delta: "lo" })
+    await settled()
     // Only the tail of each part arrived here, so neither shows it.
     expect(content()).toMatchObject({
       content: [
@@ -2261,6 +2266,7 @@ test("a text or reasoning part already open when its message was read waits for 
     // A part this client saw start streams as usual.
     emit("session.text.started", { ordinal: 1 })
     emit("session.text.delta", { ordinal: 1, delta: "Hi" })
+    await settled()
     expect(content()).toMatchObject({ content: [{}, {}, { type: "text", text: "Hi" }] })
   } finally {
     setup.dispose()
@@ -2321,6 +2327,7 @@ test("a start seen before its message was read does not mark the loaded part as 
     emit("session.text.delta", { delta: "Hel" })
     await setup.data.session.message.sync("ses_midstream")
     emit("session.text.delta", { delta: "lo" })
+    await settled()
     expect(content()).toMatchObject({ content: [{}, { type: "text", text: "" }] })
 
     emit("session.text.ended", { text: "Hello" })
@@ -2329,11 +2336,13 @@ test("a start seen before its message was read does not mark the loaded part as 
     // A reload replaces the open part with the server's empty read, so its key must not survive.
     emit("session.text.started", { ordinal: 1 })
     emit("session.text.delta", { ordinal: 1, delta: "Hi" })
+    await settled()
     expect(content()).toMatchObject({ content: [{}, {}, { type: "text", text: "Hi" }] })
     setup.data.session.message.invalidate("ses_midstream")
     await setup.data.session.message.sync("ses_midstream")
     expect(content()).toMatchObject({ content: [{}, { type: "text", text: "" }] })
     emit("session.text.delta", { ordinal: 1, delta: "lo" })
+    await settled()
     expect(content()).toMatchObject({ content: [{}, { type: "text", text: "" }] })
 
     emit("session.text.ended", { ordinal: 1, text: "Hello" })

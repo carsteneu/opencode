@@ -862,6 +862,8 @@ export function createData(config: CreateDataInput) {
     readonly messageID: string
     readonly field: DeltaField
     readonly toolID: string
+    /** Entry in `streaming` for this part, so the mid-stream guard can run when the batch flushes. */
+    readonly streamingKey: string
     readonly deltas: string[]
   }
   const pendingDeltas = new Map<string, PendingDelta>()
@@ -869,11 +871,18 @@ export function createData(config: CreateDataInput) {
 
   const deltaKey = (messageID: string, field: DeltaField, toolID = "") => `${messageID}|${field}|${toolID}`
 
-  function accumulateDelta(sessionID: string, messageID: string, field: DeltaField, delta: string, toolID = "") {
+  function accumulateDelta(
+    sessionID: string,
+    messageID: string,
+    field: DeltaField,
+    delta: string,
+    streamingKey = "",
+    toolID = "",
+  ) {
     const key = deltaKey(messageID, field, toolID)
     const pending = pendingDeltas.get(key)
     if (pending) pending.deltas.push(delta)
-    else pendingDeltas.set(key, { sessionID, messageID, field, toolID, deltas: [delta] })
+    else pendingDeltas.set(key, { sessionID, messageID, field, toolID, streamingKey, deltas: [delta] })
     scheduleDeltaFlush()
   }
 
@@ -898,9 +907,18 @@ export function createData(config: CreateDataInput) {
   function applyDelta(item: PendingDelta) {
     const delta = item.deltas.join("")
     if (delta.length === 0) return
-    if (item.field === "text") message.editText(item.sessionID, item.messageID, (text) => (text.text += delta))
+    // A part opened before this client read its message comes back empty and missed the deltas before
+    // that read, so its tail would start the transcript mid-sentence: it waits for `ended`'s full text.
+    if (item.field === "text")
+      message.editText(item.sessionID, item.messageID, (text) => {
+        if (!streaming.has(item.streamingKey) && text.text === "") return
+        text.text += delta
+      })
     else if (item.field === "reasoning")
-      message.editReasoning(item.sessionID, item.messageID, (reasoning) => (reasoning.text += delta))
+      message.editReasoning(item.sessionID, item.messageID, (reasoning) => {
+        if (!streaming.has(item.streamingKey) && reasoning.text === "") return
+        reasoning.text += delta
+      })
     else
       message.editTool(item.sessionID, item.messageID, item.toolID, (tool) => {
         if (tool.state.status === "streaming") tool.state.input += delta
@@ -1334,7 +1352,13 @@ export function createData(config: CreateDataInput) {
         })
         return
       case "session.text.delta":
-        accumulateDelta(event.data.sessionID, event.data.assistantMessageID, "text", event.data.delta)
+        accumulateDelta(
+          event.data.sessionID,
+          event.data.assistantMessageID,
+          "text",
+          event.data.delta,
+          streamKey("text", event.data),
+        )
         return
       case "session.text.ended":
         // Settle first: the queued fragments belong to the part that is ending.
@@ -1362,6 +1386,7 @@ export function createData(config: CreateDataInput) {
           event.data.assistantMessageID,
           "toolInput",
           event.data.delta,
+          "",
           event.data.id,
         )
         return
@@ -1434,7 +1459,13 @@ export function createData(config: CreateDataInput) {
         })
         return
       case "session.reasoning.delta":
-        accumulateDelta(event.data.sessionID, event.data.assistantMessageID, "reasoning", event.data.delta)
+        accumulateDelta(
+          event.data.sessionID,
+          event.data.assistantMessageID,
+          "reasoning",
+          event.data.delta,
+          streamKey("reasoning", event.data),
+        )
         return
       case "session.reasoning.ended":
         // Settle first: the queued fragments belong to the part that is ending.

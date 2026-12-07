@@ -203,7 +203,7 @@ test("keeps deltas that arrive after a completed part on the next part", async (
     seedText(setup)
     setup.publish(textEnded("first"))
     await settled()
-    setup.publish(textStarted(1), textDelta("second"))
+    setup.publish(textStarted(1), textDelta("second", 1))
     await settled()
     const item = assistant(setup.data.session.message.list(sessionID))
     const parts = (item?.content ?? []).flatMap((entry) => (entry.type === "text" ? [entry.text] : []))
