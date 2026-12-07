@@ -1455,7 +1455,7 @@ export function make(options: ClientOptions) {
               path: `/api/experimental/skill/${encodeURIComponent(input.skillID)}/file/${encodePath(input.path)}`,
               query: { location: input["location"] },
               successStatus: 200,
-              declaredStatuses: [400, 401, 404, 502],
+              declaredStatuses: [400, 401, 404, 502, 503],
               empty: false,
               binary: true,
             },

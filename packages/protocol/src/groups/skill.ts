@@ -26,7 +26,7 @@ export const SkillGroup = HttpApiGroup.make("server.skill")
       params: { skillID: Skill.ID },
       query: LocationQuery,
       success: Schema.Uint8Array.pipe(HttpApiSchema.asUint8Array()),
-      error: [SkillNotFoundError, FileNotFoundError, SkillLoadError],
+      error: [ServiceUnavailableError, SkillNotFoundError, FileNotFoundError, SkillLoadError],
     })
       .annotateMerge(locationQueryOpenApi)
       .annotateMerge(
