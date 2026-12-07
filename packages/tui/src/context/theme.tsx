@@ -23,9 +23,9 @@ import {
   createEffect,
   createMemo,
   createSignal,
+  on,
   onCleanup,
   onMount,
-  untrack,
   type Accessor,
   type ParentProps,
 } from "solid-js"
@@ -156,22 +156,24 @@ const themeContext = createSimpleContext({
       }),
     )
 
-    createEffect(() => {
-      const override = sessionThemeOverride()
-      if (override) {
-        // --theme / OPENCODE_THEME outranks the configured theme name and is applied at start; the
-        // early return keeps the effect free of a config dependency, so a config change cannot
-        // replace the override during the session. Nothing is written back to the config or storage.
-        setStore("active", override)
-        if (override === "system") untrack(refreshPalette)
-        return
-      }
-      // Clearing the configured name falls back to the default theme, as a fresh start would.
-      const theme = config.theme?.name || "opencode"
-      if (store.active === theme) return
-      setStore("active", theme)
-      if (theme === "system") refreshPalette()
-    })
+    createEffect(
+      on(
+        // --theme / OPENCODE_THEME outranks the configured theme name and is applied at start; nothing is
+        // written back to the config or storage. Both sources are watched so a config change
+        // re-evaluates the choice, and the override still wins.
+        () => [config.theme?.name, sessionThemeOverride()] as const,
+        ([name, override]) => {
+          // Clearing the configured name falls back to the default theme, as a fresh start would.
+          const theme = override ?? (name || "opencode")
+          // `on` keeps this body untracked, so picking a theme in the UI (which writes `store.active`)
+          // does not re-run it and cannot be undone by the configured name.
+          if (store.active === theme) return
+          setStore("active", theme)
+          if (theme === "system") refreshPalette()
+        },
+        { defer: true },
+      ),
+    )
 
     createEffect(() => {
       const mode = config.theme?.mode
