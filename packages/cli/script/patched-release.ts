@@ -134,6 +134,12 @@ await mkdir(output, { recursive: true })
 // Shipped compressed: the executable alone is past the updater's 256 MiB download cap.
 // Bun's archive writer took a Bun.file source as an empty member, so the bytes are read in.
 const executableBytes = await Bun.file(path.join(packageDir, "dist/cli-linux-x64/bin/opencode")).bytes()
+// The raw executable is staged beside the archive for the probes below: the version
+// check, the marker scan and the smoke test all have to run the binary, not the archive
+// that is uploaded. Both hold the same bytes.
+const executablePath = path.join(output, ForkRelease.archiveMember(asset))
+await Bun.write(executablePath, executableBytes)
+await chmod(executablePath, 0o755)
 const tar = await new Bun.Archive({ [ForkRelease.archiveMember(asset)]: new Blob([executableBytes]) }).blob()
 const packed = Bun.gzipSync(new Uint8Array(await tar.arrayBuffer()))
 await Bun.write(binary, packed)
@@ -161,7 +167,7 @@ const body =
         ],
       })
 
-const built = (await run([binary, "--version"], packageDir)).trim()
+const built = (await run([executablePath, "--version"], packageDir)).trim()
 if (reportedVersion(built) !== version) throw new Error(`Built ${reportedVersion(built)}, expected ${version}`)
 // `reportedVersion` takes the last token, so it cannot see a banner. The frozen 1.x installer
 // compares the probe output verbatim, so a prefix would abort a transfer after the download and
@@ -171,10 +177,10 @@ if (built !== version) throw new Error(`Built binary reports ${JSON.stringify(bu
 // The repository is a constant of the release contract, so this scan proves the contract is
 // compiled into the artifact. The channel itself is proven above: a build that lost the
 // patched version string would not be recognised as a fork build at all.
-if (!(await containsMarker(binary, ForkRelease.repository)))
+if (!(await containsMarker(executablePath, ForkRelease.repository)))
   throw new Error(`The built binary does not carry the ${ForkRelease.repository} marker; refusing to release`)
 
-await smoke(binary, path.join(packageDir, "dist/patched-smoke"))
+await smoke(executablePath, path.join(packageDir, "dist/patched-smoke"))
 
 if (publish) {
   const builtStatus = (await run(["git", "status", "--short"], root)).trim()
