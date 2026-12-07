@@ -131,7 +131,8 @@ export function derive(path: string, chunks: ReadonlyArray<UpdateFileChunk>, ori
   if (lines.at(-1) === "") lines.pop()
   const replacements = computeReplacements(lines, path, chunks)
   const updated = applyReplacements(lines, replacements)
-  if (updated.at(-1) !== "") updated.push("")
+  // The split removed the file's terminating newline, so restore exactly one and keep any trailing blank line.
+  updated.push("")
   const next = Bom.split(updated.join("\n"))
   return { content: next.text, bom: source.bom || next.bom }
 }

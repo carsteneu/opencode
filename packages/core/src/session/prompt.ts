@@ -6,7 +6,7 @@ import { SessionInbox } from "@opencode/schema/session-inbox"
 import type { Session } from "@opencode/schema/session"
 import type { SessionMessage } from "@opencode/schema/session-message"
 import { FSUtil } from "@opencode/util/fs-util"
-import { Media } from "@opencode/ai"
+import { Media } from "@opencode/ai/effect"
 import { Effect, Option, Schema } from "effect"
 import path from "path"
 import { fileURLToPath } from "url"
@@ -65,7 +65,8 @@ export const prepare = Effect.fn("SessionPrompt.prepare")(function* (request: {
       Effect.gen(function* () {
         const name = prepared.get(attachment.id)
         if (name !== undefined) return { id: attachment.id, name, mention: attachment.mention }
-        const skill = yield* skillService.get(attachment.id)
+        // Resolves an MCP skill named by its `<server>:<SKILL.md URI>` too, failing with why it couldn't load.
+        const skill = yield* skillService.resolve(attachment.id)
         if (!skill) return yield* new SkillNotFoundError({ skill: attachment.id })
         prepared.set(skill.id, skill.name)
         const content = yield* skillService.instructions(skill.id)

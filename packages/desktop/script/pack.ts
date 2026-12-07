@@ -63,17 +63,19 @@ if (!app && os === "win") {
 }
 
 // electron-builder writes resources/app-update.yml only for dmg, zip and nsis targets, not for --dir builds.
-// electron-updater reads its feed from that file, so write the one those targets would.
+// electron-updater reads its feed from that file, so write the one those targets would: every publish option, as JSON
+// scalars are valid YAML.
 async function writeUpdateConfig(resources: string) {
-  const publish = getConfig().publish
   const name: string = (await Bun.file("package.json").json()).name
-  // A generic feed carries a url; the GitHub provider carries owner and repo instead.
-  const source =
-    publish.provider === "github"
-      ? ["provider: github", `owner: ${publish.owner}`, `repo: ${publish.repo}`, `channel: ${publish.channel}`]
-      : [`provider: ${publish.provider}`, `url: ${publish.url}`, `channel: ${publish.channel}`]
+  const config = {
+    ...getConfig().publish,
+    updaterCacheDirName: `${name.replace(/[/\\:*?"<>|]/g, "").toLowerCase()}-updater`,
+  }
+
   await Bun.write(
     path.join(resources, "app-update.yml"),
-    [...source, `updaterCacheDirName: '${name.replace(/[/\\:*?"<>|]/g, "").toLowerCase()}-updater'`].join("\n") + "\n",
+    Object.entries(config)
+      .map(([key, value]) => `${key}: ${JSON.stringify(value)}`)
+      .join("\n") + "\n",
   )
 }

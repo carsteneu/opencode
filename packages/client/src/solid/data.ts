@@ -613,6 +613,15 @@ export function createData(config: CreateDataInput) {
     })
   }
 
+  // Text and reasoning parts whose start this client saw. A part already open when its message was
+  // read comes back empty and missed its earlier deltas, so it waits for its ended event's full text.
+  // A part that arrives with text already has its prefix, so later deltas still extend it.
+  const streaming = new Set<string>()
+  const streamKey = (kind: string, data: { assistantMessageID: string; ordinal: number }) =>
+    `${data.assistantMessageID}:${kind}:${data.ordinal}`
+  const clearStreaming = (messageIDs: ReadonlySet<string>) => {
+    for (const key of streaming) if (messageIDs.has(key.slice(0, key.indexOf(":")))) streaming.delete(key)
+  }
   const message = {
     update(sessionID: string, fn: (messages: SessionMessageInfo[], index: Map<string, number>) => void) {
       setStore(
@@ -666,6 +675,10 @@ export function createData(config: CreateDataInput) {
     },
     activeAssistant(messages: SessionMessageInfo[]) {
       const item = messages.findLast((item) => item.type === "assistant" && !item.time.completed)
+      return item?.type === "assistant" ? item : undefined
+    },
+    latestAssistant(messages: SessionMessageInfo[]) {
+      const item = messages.findLast((item) => item.type === "assistant")
       return item?.type === "assistant" ? item : undefined
     },
     shell(messages: SessionMessageInfo[], shellID: string) {
@@ -1255,10 +1268,10 @@ export function createData(config: CreateDataInput) {
             return
           }
           const currentAssistant = message.activeAssistant(draft)
-          if (currentAssistant) {
-            currentAssistant.retry = undefined
-            currentAssistant.time.completed = event.created
-          }
+          if (currentAssistant) currentAssistant.time.completed = event.created
+          // A failed stream can project retry state onto an assistant that already completed.
+          const latestAssistant = message.latestAssistant(draft)
+          if (latestAssistant) latestAssistant.retry = undefined
           message.append(draft, index, {
             id: event.data.assistantMessageID,
             type: "assistant",
@@ -1316,6 +1329,7 @@ export function createData(config: CreateDataInput) {
       case "session.text.started":
         settleDeltas(event.data.assistantMessageID, "text")
         message.editAssistant(event.data.sessionID, event.data.assistantMessageID, (assistant) => {
+          streaming.add(streamKey("text", event.data))
           assistant.content.push({ type: "text", text: "" })
         })
         return
@@ -1323,7 +1337,9 @@ export function createData(config: CreateDataInput) {
         accumulateDelta(event.data.sessionID, event.data.assistantMessageID, "text", event.data.delta)
         return
       case "session.text.ended":
+        // Settle first: the queued fragments belong to the part that is ending.
         settleDeltas(event.data.assistantMessageID, "text")
+        streaming.delete(streamKey("text", event.data))
         message.editText(event.data.sessionID, event.data.assistantMessageID, (text) => {
           text.text = event.data.text
         })
@@ -1408,6 +1424,7 @@ export function createData(config: CreateDataInput) {
       case "session.reasoning.started":
         settleDeltas(event.data.assistantMessageID, "reasoning")
         message.editAssistant(event.data.sessionID, event.data.assistantMessageID, (assistant) => {
+          streaming.add(streamKey("reasoning", event.data))
           assistant.content.push({
             type: "reasoning",
             text: "",
@@ -1420,7 +1437,9 @@ export function createData(config: CreateDataInput) {
         accumulateDelta(event.data.sessionID, event.data.assistantMessageID, "reasoning", event.data.delta)
         return
       case "session.reasoning.ended":
+        // Settle first: the queued fragments belong to the part that is ending.
         settleDeltas(event.data.assistantMessageID, "reasoning")
+        streaming.delete(streamKey("reasoning", event.data))
         message.editReasoning(event.data.sessionID, event.data.assistantMessageID, (reasoning) => {
           reasoning.text = event.data.text
           reasoning.time = { created: reasoning.time?.created ?? event.created, completed: event.created }
@@ -1456,8 +1475,8 @@ export function createData(config: CreateDataInput) {
       case "session.execution.interrupted":
         setSessionActive(event.data.sessionID, "idle")
         message.update(event.data.sessionID, (draft) => {
-          const currentAssistant = message.activeAssistant(draft)
-          if (currentAssistant) currentAssistant.retry = undefined
+          const latestAssistant = message.latestAssistant(draft)
+          if (latestAssistant) latestAssistant.retry = undefined
         })
         if (event.type === "session.execution.interrupted" && event.data.reason === "shutdown") return
         // Mirror the projected idle marker so turn boundaries match before the next message read.
@@ -2304,6 +2323,8 @@ export function createData(config: CreateDataInput) {
               })
               anchored.add(sessionID)
               stranded.delete(sessionID)
+              // A reload can replace a part whose stream this client was following with the server's empty read.
+              clearStreaming(new Set(messages.map((message) => message.id)))
               messageIndex.set(sessionID, new Map(messages.map((message, index) => [message.id, index])))
               setStore("session", "message", sessionID, reconcile(messages))
               // Kept pages keep the cursor to the page before them.
