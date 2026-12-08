@@ -30,6 +30,17 @@ That reads the fork channel and installs the newest prerequisite from it. `packa
 is the single place that defines repository, channel, tag pattern and asset names; the updater and
 the build script both read it, so they cannot drift apart.
 
+The published asset is `opencode-linux-x64.tar.gz` — a gzipped tar with the executable as its only
+member, with `opencode-linux-x64.tar.gz.sha256` beside it. It is compressed because the executable
+alone is about 260 MiB and the updater refuses a download past 256 MiB; the archive is roughly half
+that. Releases before `2.4.5-patched.2` carry the raw executable instead, which the updater still
+accepts.
+
+Installs older than `2.4.5-patched.2` have to be updated by hand **once**: their updater looks for
+the raw name and cannot unpack, so download both assets, run `sha256sum -c`, extract the member,
+`chmod 755` it and move it over the installed binary. From `2.4.5-patched.2` on, `opencode upgrade`
+works as written above. The frozen 1.x line stays on the last release that carried the raw name.
+
 After the binary changes, restart the background service:
 
 ```

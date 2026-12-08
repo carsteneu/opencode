@@ -14,6 +14,10 @@ opencode upgrade
 
 Der Befehl liest den Release-Kanal `patched` des Forks und installiert die neueste Vorabversion daraus. `packages/util/src/installation/fork-release.ts` ist die einzige Stelle, die Repository, Kanal, Tag-Muster und Asset-Namen festlegt; Updater und Build-Skript lesen sie beide, sodass sie nicht auseinanderlaufen können.
 
+Das veröffentlichte Asset ist `opencode-linux-x64.tar.gz` — ein gepacktes tar mit dem Binary als einzigem Mitglied, daneben `opencode-linux-x64.tar.gz.sha256`. Es ist komprimiert, weil das Binary allein rund 260 MiB groß ist und der Updater einen Download über 256 MiB verweigert; das Archiv ist etwa halb so groß. Releases vor `2.4.5-patched.2` tragen den Roh-Binary, den der Updater weiterhin annimmt.
+
+Installationen älter als `2.4.5-patched.2` müssen **einmal** von Hand aktualisiert werden: ihr Updater sucht den Roh-Namen und kann nicht entpacken, also beide Assets laden, `sha256sum -c` prüfen, das Mitglied entpacken, `chmod 755` setzen und über den installierten Binary legen. Ab `2.4.5-patched.2` funktioniert `opencode upgrade` wie oben beschrieben. Die eingefrorene 1.x-Linie bleibt auf dem letzten Release, das den Roh-Namen trug.
+
 Nach einem Wechsel des Binaries muss der Hintergrunddienst neu starten:
 
 ```
