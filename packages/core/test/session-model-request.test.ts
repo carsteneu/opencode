@@ -360,7 +360,7 @@ describe("SessionModelRequest.unsupportedParts", () => {
     ]
     expect(unsupportedParts(bmpMsg, capabilities(["text", "image/bmp"]))[0]).toBe(bmpMsg[0])
 
-    const result = unsupportedParts(messages, accepts, "xai")
+    const result = unsupportedParts(messages, accepts, { provider: "xai" })
     expect(result[0]?.content).toMatchObject([
       { type: "media", filename: "photo.png", media: { mediaType: "image/jpeg" } },
       TextPart.make('ERROR: Cannot read "anim.png" (this model does not support image/gif input). Inform the user.'),
@@ -393,8 +393,10 @@ describe("SessionModelRequest.unsupportedParts audio and video", () => {
     ]
     const accepts = capabilities(["text", "audio", "video"])
 
-    expect(unsupportedParts(messages, accepts, "google", "generate-content")).toEqual(messages)
-    expect(unsupportedParts(messages, accepts, "openrouter", "chat-completions")[0]?.content).toEqual([
+    expect(unsupportedParts(messages, accepts, { provider: "google", api: "generate-content" })).toEqual(messages)
+    expect(
+      unsupportedParts(messages, accepts, { provider: "openrouter", api: "chat-completions" })[0]?.content,
+    ).toEqual([
       TextPart.make('ERROR: Cannot read "clip.wav" (this model does not support audio input). Inform the user.'),
       TextPart.make('ERROR: Cannot read "clip.mp4" (this model does not support video input). Inform the user.'),
     ])

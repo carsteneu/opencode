@@ -501,6 +501,8 @@ describe("LocationServiceMap", () => {
           const media = ["generate_image", "generate_video"]
           const builtIn = (name: string) => name !== "execute" && !media.includes(name)
           const blockedTools = blockedState.tools.map((tool) => tool.name)
+          // This fork keeps todo on by default (see tool/plugin/todo.ts), where upstream lists it only
+          // after `experimental.todo: true`.
           expect(blockedTools.filter(builtIn).sort()).toEqual([
             "edit",
             "glob",
@@ -511,6 +513,7 @@ describe("LocationServiceMap", () => {
             "shell",
             "skill",
             "subagent",
+            "todowrite",
             "webfetch",
             "websearch",
             "write",
@@ -531,6 +534,7 @@ describe("LocationServiceMap", () => {
             "shell",
             "skill",
             "subagent",
+            "todowrite",
             "webfetch",
             "websearch",
             "write",
