@@ -141,8 +141,15 @@ type Value =
 
 const WHITESPACE = /[\0\t\n\f\r ]/
 
+// Encryption dictionaries nest shallowly; anything deeper is not a dictionary the handler will accept.
+const MAX_DEPTH = 32
+
 /** Reads the PDF object at `start`; names keep their slash, and anything unknown parses as `undefined`. */
-function parse(text: string, start: number): { value: Value; end: number } | undefined {
+function parse(text: string, start: number, depth = 0): { value: Value; end: number } | undefined {
+  // Containers recurse into `parse`; a stored part is re-read on every turn, so unbounded nesting would
+  // overflow the stack and take the session down with it. Past the limit the value stays unreadable,
+  // which needsPassword treats as "opens without a password" and leaves to the provider.
+  if (depth > MAX_DEPTH) return
   const index = skip(text, start)
   const char = text[index]
   if (char === undefined) return
@@ -150,9 +157,9 @@ function parse(text: string, start: number): { value: Value; end: number } | und
     const map = new Map<string, Value>()
     let at = skip(text, index + 2)
     while (at < text.length && !text.startsWith(">>", at)) {
-      const key = parse(text, at)
+      const key = parse(text, at, depth + 1)
       if (typeof key?.value !== "string" || !key.value.startsWith("/")) return
-      const value = parse(text, key.end)
+      const value = parse(text, key.end, depth + 1)
       if (!value) return
       map.set(key.value.slice(1), value.value)
       at = skip(text, value.end)
@@ -170,7 +177,7 @@ function parse(text: string, start: number): { value: Value; end: number } | und
     const items: Array<Value> = []
     let at = skip(text, index + 1)
     while (at < text.length && text[at] !== "]") {
-      const item = parse(text, at)
+      const item = parse(text, at, depth + 1)
       if (!item) return
       items.push(item.value)
       at = skip(text, item.end)

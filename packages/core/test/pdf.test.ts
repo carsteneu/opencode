@@ -69,4 +69,20 @@ describe("Pdf.needsPassword", () => {
     ])
     expect(Pdf.needsPassword(pdf)).toBe(false)
   })
+
+  test("does not recurse without bound on deeply nested objects", () => {
+    // The encryption dictionary is read out of the trailer, so nesting there is the reachable recursion:
+    // a stored part is re-parsed on every turn, so an unbounded parse bricks the session.
+    const nested = `${"[".repeat(30_000)}1${"]".repeat(30_000)}`
+    const pdf = `%PDF-1.4\n1 0 obj<</Type/Catalog>>endobj\ntrailer<</Encrypt ${nested}>>\n%%EOF\n`
+    expect(() => Pdf.needsPassword(Buffer.from(pdf))).not.toThrow()
+    expect(Pdf.needsPassword(Buffer.from(pdf))).toBe(false)
+  })
+
+  test("does not recurse without bound on deeply nested dictionaries", () => {
+    const nested = `${"<< /K ".repeat(30_000)}1${" >>".repeat(30_000)}`
+    const pdf = `%PDF-1.4\n1 0 obj<</Type/Catalog>>endobj\ntrailer<</Encrypt ${nested}>>\n%%EOF\n`
+    expect(() => Pdf.needsPassword(Buffer.from(pdf))).not.toThrow()
+    expect(Pdf.needsPassword(Buffer.from(pdf))).toBe(false)
+  })
 })
