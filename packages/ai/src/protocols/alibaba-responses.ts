@@ -25,13 +25,6 @@ const WebExtractorItem = Schema.StructWithRest(
   }),
   [JsonObject],
 )
-const Body = Schema.Struct({
-  ...OpenResponses.coreFields,
-  enable_thinking: Options.fields.enableThinking,
-  previous_response_id: Options.fields.previousResponseId,
-  conversation: Options.fields.conversation,
-  stream: Schema.Literal(true),
-})
 const adapter = {
   id: "alibaba-responses",
   name: "Alibaba Responses",
@@ -48,7 +41,6 @@ export const protocol = Protocol.make({
   id: adapter.id,
   lowersDocument: OpenResponses.lowersDocument,
   body: {
-    schema: Body,
     from: Effect.fn("AlibabaResponses.fromRequest")(function* (req) {
       const opts = yield* ProviderShared.validateWith(Schema.decodeUnknownEffect(Options))(req.native ?? {})
       const body = yield* OpenResponses.fromRequestWithAdapter(req, adapter)

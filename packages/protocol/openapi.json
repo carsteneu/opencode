@@ -84,6 +84,16 @@
                 }
               }
             }
+          },
+          "403": {
+            "description": "ForbiddenError",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ForbiddenErrorEncoded"
+                }
+              }
+            }
           }
         },
         "description": "Create a short-lived, single-use code for a /auth/connect/:code pairing link.",
@@ -132,6 +142,16 @@
               "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/UnauthorizedErrorEncoded"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "ForbiddenError",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ForbiddenErrorEncoded"
                 }
               }
             }
@@ -449,16 +469,6 @@
                       "$ref": "#/components/schemas/LocationNotFoundErrorEncoded"
                     }
                   ]
-                }
-              }
-            }
-          },
-          "503": {
-            "description": "ServiceUnavailableError",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ServiceUnavailableErrorEncoded"
                 }
               }
             }
@@ -3162,6 +3172,191 @@
           }
         },
         "summary": "Commit staged revert"
+      }
+    },
+    "/api/experimental/session/{sessionID}/context/usage": {
+      "get": {
+        "tags": ["session"],
+        "operationId": "experimental.session.contextUsage",
+        "parameters": [
+          {
+            "name": "sessionID",
+            "in": "path",
+            "schema": {
+              "$ref": "#/components/schemas/Session.ID"
+            },
+            "required": true
+          },
+          {
+            "name": "topItems",
+            "in": "query",
+            "schema": {
+              "type": "string"
+            },
+            "required": false,
+            "description": "Maximum number of top items returned per bucket (1-50). Defaults to 12."
+          },
+          {
+            "name": "includeText",
+            "in": "query",
+            "schema": {
+              "type": "string",
+              "enum": ["true", "false"]
+            },
+            "required": false,
+            "description": "When true, include verbatim text/JSON bodies on prompt.system[] and prompt.tools[] entries. Defaults to false."
+          }
+        ],
+        "security": [],
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "data": {
+                      "$ref": "#/components/schemas/SessionContextUsage.Info"
+                    }
+                  },
+                  "required": ["data"],
+                  "additionalProperties": false
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "InvalidRequestError",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/InvalidRequestErrorEncoded"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "UnauthorizedError",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/UnauthorizedErrorEncoded"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "SessionNotFoundError",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SessionNotFoundErrorEncoded"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "UnknownError",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/UnknownErrorEncoded"
+                }
+              }
+            }
+          }
+        },
+        "description": "Experimental: may change without compatibility guarantees. Compute per-step provider-delta context occupancy and bucket breakdown for a session's active epoch.",
+        "summary": "Get session context usage"
+      }
+    },
+    "/api/experimental/session/{sessionID}/context/raw": {
+      "get": {
+        "tags": ["session"],
+        "operationId": "experimental.session.contextRaw",
+        "parameters": [
+          {
+            "name": "sessionID",
+            "in": "path",
+            "schema": {
+              "$ref": "#/components/schemas/Session.ID"
+            },
+            "required": true
+          },
+          {
+            "name": "includePrompt",
+            "in": "query",
+            "schema": {
+              "type": "string",
+              "enum": ["true", "false"]
+            },
+            "required": false,
+            "description": "When true, embed verbatim text on system and tools parts only (message bodies stay lazy). Defaults to false."
+          }
+        ],
+        "security": [],
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "data": {
+                      "$ref": "#/components/schemas/SessionContextUsage.RawInfo"
+                    }
+                  },
+                  "required": ["data"],
+                  "additionalProperties": false
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "InvalidRequestError",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/InvalidRequestErrorEncoded"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "UnauthorizedError",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/UnauthorizedErrorEncoded"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "SessionNotFoundError",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SessionNotFoundErrorEncoded"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "UnknownError",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/UnknownErrorEncoded"
+                }
+              }
+            }
+          }
+        },
+        "description": "Experimental: may change without compatibility guarantees. Return a lightweight wire-ordered index of system prompt slices, tool definitions, and active epoch messages.",
+        "summary": "Get ordered raw session context index"
       }
     },
     "/api/session/{sessionID}/context": {
@@ -8063,6 +8258,304 @@
         "summary": "List MCP resources"
       }
     },
+    "/api/experimental/mcp/{server}/app/resource": {
+      "post": {
+        "tags": ["mcp"],
+        "operationId": "experimental.mcp.app.resource",
+        "parameters": [
+          {
+            "name": "server",
+            "in": "path",
+            "schema": {
+              "type": "string"
+            },
+            "required": true
+          },
+          {
+            "name": "location",
+            "in": "query",
+            "schema": {
+              "type": "object",
+              "properties": {
+                "directory": {
+                  "anyOf": [
+                    {
+                      "type": "string"
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ],
+                  "description": "Absolute path of the directory."
+                }
+              },
+              "additionalProperties": false
+            },
+            "required": false,
+            "style": "deepObject",
+            "explode": true,
+            "description": "Location to run the request in, sent as location[directory]. Omit to use the server's default location."
+          }
+        ],
+        "security": [],
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "location": {
+                      "$ref": "#/components/schemas/Location.PublicRef"
+                    },
+                    "data": {
+                      "$ref": "#/components/schemas/Mcp.ResourceContent"
+                    }
+                  },
+                  "required": ["location", "data"],
+                  "additionalProperties": false
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "InvalidRequestError",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/InvalidRequestErrorEncoded"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "UnauthorizedError",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/UnauthorizedErrorEncoded"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "ForbiddenError",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ForbiddenErrorEncoded"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "McpServerNotFoundError | SessionNotFoundError | LocationNotFoundError",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "anyOf": [
+                    {
+                      "$ref": "#/components/schemas/McpServerNotFoundErrorEncoded"
+                    },
+                    {
+                      "$ref": "#/components/schemas/SessionNotFoundErrorEncoded"
+                    },
+                    {
+                      "$ref": "#/components/schemas/LocationNotFoundErrorEncoded"
+                    }
+                  ]
+                }
+              }
+            }
+          }
+        },
+        "description": "Read a resource of an MCP server for its MCP App's view shown in a Session, such as the view's own ui:// document. Resources other than ui:// ones are asked for as the read_mcp_resource tool asks. Requires the mcp_apps flag. Experimental: may change without compatibility guarantees.",
+        "summary": "Read MCP App resource",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "sessionID": {
+                    "allOf": [
+                      {
+                        "$ref": "#/components/schemas/Session.ID"
+                      },
+                      {
+                        "description": "Session the view is shown in."
+                      }
+                    ]
+                  },
+                  "uri": {
+                    "type": "string"
+                  }
+                },
+                "required": ["sessionID", "uri"],
+                "additionalProperties": false
+              }
+            }
+          },
+          "required": true
+        }
+      }
+    },
+    "/api/experimental/mcp/{server}/app/call": {
+      "post": {
+        "tags": ["mcp"],
+        "operationId": "experimental.mcp.app.call",
+        "parameters": [
+          {
+            "name": "server",
+            "in": "path",
+            "schema": {
+              "type": "string"
+            },
+            "required": true
+          },
+          {
+            "name": "location",
+            "in": "query",
+            "schema": {
+              "type": "object",
+              "properties": {
+                "directory": {
+                  "anyOf": [
+                    {
+                      "type": "string"
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ],
+                  "description": "Absolute path of the directory."
+                }
+              },
+              "additionalProperties": false
+            },
+            "required": false,
+            "style": "deepObject",
+            "explode": true,
+            "description": "Location to run the request in, sent as location[directory]. Omit to use the server's default location."
+          }
+        ],
+        "security": [],
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "location": {
+                      "$ref": "#/components/schemas/Location.PublicRef"
+                    },
+                    "data": {
+                      "$ref": "#/components/schemas/Mcp.AppCallResult"
+                    }
+                  },
+                  "required": ["location", "data"],
+                  "additionalProperties": false
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "InvalidRequestError",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/InvalidRequestErrorEncoded"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "UnauthorizedError",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/UnauthorizedErrorEncoded"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "ForbiddenError",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ForbiddenErrorEncoded"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "SessionNotFoundError | LocationNotFoundError",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "anyOf": [
+                    {
+                      "$ref": "#/components/schemas/SessionNotFoundErrorEncoded"
+                    },
+                    {
+                      "$ref": "#/components/schemas/LocationNotFoundErrorEncoded"
+                    }
+                  ]
+                }
+              }
+            }
+          }
+        },
+        "description": "Call a tool of an MCP server for its MCP App's view shown in a Session, asking for permission as the model's call of the tool would. Only tools the server lets its app call run; a failed call returns a result with isError. Requires the mcp_apps flag. Experimental: may change without compatibility guarantees.",
+        "summary": "Call MCP tool from an MCP App",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "sessionID": {
+                    "allOf": [
+                      {
+                        "$ref": "#/components/schemas/Session.ID"
+                      },
+                      {
+                        "description": "Session the view is shown in."
+                      }
+                    ]
+                  },
+                  "name": {
+                    "type": "string",
+                    "allOf": [
+                      {
+                        "description": "The tool's name on the server."
+                      }
+                    ]
+                  },
+                  "arguments": {
+                    "anyOf": [
+                      {
+                        "type": "object"
+                      },
+                      {
+                        "type": "null"
+                      }
+                    ]
+                  }
+                },
+                "required": ["sessionID", "name"],
+                "additionalProperties": false
+              }
+            }
+          },
+          "required": true
+        }
+      }
+    },
     "/api/experimental/client-mcp/token": {
       "post": {
         "tags": ["mcp"],
@@ -10249,16 +10742,6 @@
                 }
               }
             }
-          },
-          "503": {
-            "description": "ServiceUnavailableError",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ServiceUnavailableErrorEncoded"
-                }
-              }
-            }
           }
         },
         "description": "Retrieve currently registered commands.",
@@ -10465,6 +10948,16 @@
                 }
               }
             }
+          },
+          "503": {
+            "description": "ServiceUnavailableError",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ServiceUnavailableErrorEncoded"
+                }
+              }
+            }
           }
         },
         "description": "Read one file of a skill, loading it when the skill serves it on demand. SKILL.md returns the body without frontmatter. Experimental: may change without compatibility guarantees.",
@@ -10604,109 +11097,419 @@
               "anyOf": [
                 {
                   "type": "string",
-                  "enum": [
-                    "location.shutdown",
-                    "models-dev.refreshed",
-                    "credential.updated",
-                    "credential.switched",
-                    "integration.updated",
-                    "provider.updated",
-                    "model.updated",
-                    "agent.updated",
-                    "session.created",
-                    "session.agent.selected",
-                    "session.model.selected",
-                    "session.moved",
-                    "session.renamed",
-                    "session.metadata.updated",
-                    "session.permissions",
-                    "session.viewed",
-                    "session.archived",
-                    "session.unarchived",
-                    "session.usage.updated",
-                    "session.deleted",
-                    "session.forked",
-                    "session.inbox.delivered",
-                    "session.inbox.enqueued",
-                    "session.inbox.cancelled",
-                    "session.inbox.delivery.changed",
-                    "session.execution.started",
-                    "session.execution.succeeded",
-                    "session.execution.failed",
-                    "session.execution.interrupted",
-                    "session.instructions.updated",
-                    "session.synthetic",
-                    "session.skill.activated",
-                    "session.shell.started",
-                    "session.shell.ended",
-                    "session.step.started",
-                    "session.step.first-token",
-                    "session.step.streamed",
-                    "session.step.ended",
-                    "session.step.failed",
-                    "session.text.started",
-                    "session.text.delta",
-                    "session.text.ended",
-                    "session.reasoning.started",
-                    "session.reasoning.delta",
-                    "session.reasoning.ended",
-                    "session.tool.input.started",
-                    "session.tool.input.delta",
-                    "session.tool.input.ended",
-                    "session.tool.called",
-                    "session.tool.durable",
-                    "session.tool.progress",
-                    "session.tool.success",
-                    "session.tool.failed",
-                    "session.retry.scheduled",
-                    "session.compaction.started",
-                    "session.compaction.delta",
-                    "session.compaction.ended",
-                    "session.compaction.failed",
-                    "session.revert.staged",
-                    "session.revert.cleared",
-                    "session.revert.committed",
-                    "filesystem.changed",
-                    "reference.updated",
-                    "permission.asked",
-                    "permission.replied",
-                    "plugin.updated",
-                    "project.updated",
-                    "worktree.updated",
-                    "worktree.resolved",
-                    "command.updated",
-                    "config.updated",
-                    "skill.updated",
-                    "pty.created",
-                    "pty.updated",
-                    "pty.exited",
-                    "pty.deleted",
-                    "persistent-pty.added",
-                    "persistent-pty.removed",
-                    "persistent-pty.updated",
-                    "shell.created",
-                    "shell.exited",
-                    "shell.deleted",
-                    "experimental.job.updated",
-                    "form.created",
-                    "form.replied",
-                    "form.cancelled",
-                    "websearch.updated",
-                    "experimental.push.updated",
-                    "artifact.updated",
-                    "session.status",
-                    "session.idle",
-                    "tui.prompt.append",
-                    "tui.command.execute",
-                    "tui.toast.show",
-                    "tui.session.select",
-                    "installation.updated",
-                    "installation.update-available",
-                    "vcs.branch.updated",
-                    "mcp.status.changed",
-                    "mcp.resources.changed",
-                    "experimental.mcp.event"
-                  ]
+                  "enum": ["location.shutdown"]
+                },
+                {
+                  "type": "string",
+                  "enum": ["models-dev.refreshed"]
+                },
+                {
+                  "type": "string",
+                  "enum": ["credential.updated"]
+                },
+                {
+                  "type": "string",
+                  "enum": ["credential.switched"]
+                },
+                {
+                  "type": "string",
+                  "enum": ["integration.updated"]
+                },
+                {
+                  "type": "string",
+                  "enum": ["provider.updated"]
+                },
+                {
+                  "type": "string",
+                  "enum": ["model.updated"]
+                },
+                {
+                  "type": "string",
+                  "enum": ["agent.updated"]
+                },
+                {
+                  "type": "string",
+                  "enum": ["session.created"]
+                },
+                {
+                  "type": "string",
+                  "enum": ["session.agent.selected"]
+                },
+                {
+                  "type": "string",
+                  "enum": ["session.model.selected"]
+                },
+                {
+                  "type": "string",
+                  "enum": ["session.moved"]
+                },
+                {
+                  "type": "string",
+                  "enum": ["session.renamed"]
+                },
+                {
+                  "type": "string",
+                  "enum": ["session.metadata.updated"]
+                },
+                {
+                  "type": "string",
+                  "enum": ["session.permissions"]
+                },
+                {
+                  "type": "string",
+                  "enum": ["session.viewed"]
+                },
+                {
+                  "type": "string",
+                  "enum": ["session.archived"]
+                },
+                {
+                  "type": "string",
+                  "enum": ["session.unarchived"]
+                },
+                {
+                  "type": "string",
+                  "enum": ["session.usage.updated"]
+                },
+                {
+                  "type": "string",
+                  "enum": ["session.deleted"]
+                },
+                {
+                  "type": "string",
+                  "enum": ["session.forked"]
+                },
+                {
+                  "type": "string",
+                  "enum": ["session.inbox.delivered"]
+                },
+                {
+                  "type": "string",
+                  "enum": ["session.inbox.enqueued"]
+                },
+                {
+                  "type": "string",
+                  "enum": ["session.inbox.cancelled"]
+                },
+                {
+                  "type": "string",
+                  "enum": ["session.inbox.delivery.changed"]
+                },
+                {
+                  "type": "string",
+                  "enum": ["session.execution.started"]
+                },
+                {
+                  "type": "string",
+                  "enum": ["session.execution.succeeded"]
+                },
+                {
+                  "type": "string",
+                  "enum": ["session.execution.failed"]
+                },
+                {
+                  "type": "string",
+                  "enum": ["session.execution.interrupted"]
+                },
+                {
+                  "type": "string",
+                  "enum": ["session.instructions.updated"]
+                },
+                {
+                  "type": "string",
+                  "enum": ["session.synthetic"]
+                },
+                {
+                  "type": "string",
+                  "enum": ["session.skill.activated"]
+                },
+                {
+                  "type": "string",
+                  "enum": ["session.shell.started"]
+                },
+                {
+                  "type": "string",
+                  "enum": ["session.shell.ended"]
+                },
+                {
+                  "type": "string",
+                  "enum": ["session.step.started"]
+                },
+                {
+                  "type": "string",
+                  "enum": ["session.step.first-token"]
+                },
+                {
+                  "type": "string",
+                  "enum": ["session.step.streamed"]
+                },
+                {
+                  "type": "string",
+                  "enum": ["session.step.ended"]
+                },
+                {
+                  "type": "string",
+                  "enum": ["session.step.failed"]
+                },
+                {
+                  "type": "string",
+                  "enum": ["session.text.started"]
+                },
+                {
+                  "type": "string",
+                  "enum": ["session.text.delta"]
+                },
+                {
+                  "type": "string",
+                  "enum": ["session.text.ended"]
+                },
+                {
+                  "type": "string",
+                  "enum": ["session.reasoning.started"]
+                },
+                {
+                  "type": "string",
+                  "enum": ["session.reasoning.delta"]
+                },
+                {
+                  "type": "string",
+                  "enum": ["session.reasoning.ended"]
+                },
+                {
+                  "type": "string",
+                  "enum": ["session.tool.input.started"]
+                },
+                {
+                  "type": "string",
+                  "enum": ["session.tool.input.delta"]
+                },
+                {
+                  "type": "string",
+                  "enum": ["session.tool.input.ended"]
+                },
+                {
+                  "type": "string",
+                  "enum": ["session.tool.input.progress"]
+                },
+                {
+                  "type": "string",
+                  "enum": ["session.tool.called"]
+                },
+                {
+                  "type": "string",
+                  "enum": ["session.tool.durable"]
+                },
+                {
+                  "type": "string",
+                  "enum": ["session.tool.progress"]
+                },
+                {
+                  "type": "string",
+                  "enum": ["session.tool.success"]
+                },
+                {
+                  "type": "string",
+                  "enum": ["session.tool.failed"]
+                },
+                {
+                  "type": "string",
+                  "enum": ["session.retry.scheduled"]
+                },
+                {
+                  "type": "string",
+                  "enum": ["session.compaction.started"]
+                },
+                {
+                  "type": "string",
+                  "enum": ["session.compaction.delta"]
+                },
+                {
+                  "type": "string",
+                  "enum": ["session.compaction.ended"]
+                },
+                {
+                  "type": "string",
+                  "enum": ["session.compaction.failed"]
+                },
+                {
+                  "type": "string",
+                  "enum": ["session.revert.staged"]
+                },
+                {
+                  "type": "string",
+                  "enum": ["session.revert.cleared"]
+                },
+                {
+                  "type": "string",
+                  "enum": ["session.revert.committed"]
+                },
+                {
+                  "type": "string",
+                  "enum": ["filesystem.changed"]
+                },
+                {
+                  "type": "string",
+                  "enum": ["reference.updated"]
+                },
+                {
+                  "type": "string",
+                  "enum": ["permission.asked"]
+                },
+                {
+                  "type": "string",
+                  "enum": ["permission.replied"]
+                },
+                {
+                  "type": "string",
+                  "enum": ["plugin.updated"]
+                },
+                {
+                  "type": "string",
+                  "enum": ["project.updated"]
+                },
+                {
+                  "type": "string",
+                  "enum": ["worktree.updated"]
+                },
+                {
+                  "type": "string",
+                  "enum": ["worktree.resolved"]
+                },
+                {
+                  "type": "string",
+                  "enum": ["command.updated"]
+                },
+                {
+                  "type": "string",
+                  "enum": ["config.updated"]
+                },
+                {
+                  "type": "string",
+                  "enum": ["skill.updated"]
+                },
+                {
+                  "type": "string",
+                  "enum": ["pty.created"]
+                },
+                {
+                  "type": "string",
+                  "enum": ["pty.updated"]
+                },
+                {
+                  "type": "string",
+                  "enum": ["pty.exited"]
+                },
+                {
+                  "type": "string",
+                  "enum": ["pty.deleted"]
+                },
+                {
+                  "type": "string",
+                  "enum": ["persistent-pty.added"]
+                },
+                {
+                  "type": "string",
+                  "enum": ["persistent-pty.removed"]
+                },
+                {
+                  "type": "string",
+                  "enum": ["persistent-pty.updated"]
+                },
+                {
+                  "type": "string",
+                  "enum": ["shell.created"]
+                },
+                {
+                  "type": "string",
+                  "enum": ["shell.exited"]
+                },
+                {
+                  "type": "string",
+                  "enum": ["shell.deleted"]
+                },
+                {
+                  "type": "string",
+                  "enum": ["experimental.job.updated"]
+                },
+                {
+                  "type": "string",
+                  "enum": ["form.created"]
+                },
+                {
+                  "type": "string",
+                  "enum": ["form.replied"]
+                },
+                {
+                  "type": "string",
+                  "enum": ["form.cancelled"]
+                },
+                {
+                  "type": "string",
+                  "enum": ["websearch.updated"]
+                },
+                {
+                  "type": "string",
+                  "enum": ["experimental.push.updated"]
+                },
+                {
+                  "type": "string",
+                  "enum": ["artifact.updated"]
+                },
+                {
+                  "type": "string",
+                  "enum": ["env_secret.updated"]
+                },
+                {
+                  "type": "string",
+                  "enum": ["session.status"]
+                },
+                {
+                  "type": "string",
+                  "enum": ["session.idle"]
+                },
+                {
+                  "type": "string",
+                  "enum": ["tui.prompt.append"]
+                },
+                {
+                  "type": "string",
+                  "enum": ["tui.command.execute"]
+                },
+                {
+                  "type": "string",
+                  "enum": ["tui.toast.show"]
+                },
+                {
+                  "type": "string",
+                  "enum": ["tui.session.select"]
+                },
+                {
+                  "type": "string",
+                  "enum": ["installation.updated"]
+                },
+                {
+                  "type": "string",
+                  "enum": ["installation.update-available"]
+                },
+                {
+                  "type": "string",
+                  "enum": ["vcs.branch.updated"]
+                },
+                {
+                  "type": "string",
+                  "enum": ["mcp.status.changed"]
+                },
+                {
+                  "type": "string",
+                  "enum": ["mcp.resources.changed"]
+                },
+                {
+                  "type": "string",
+                  "enum": ["experimental.mcp.event"]
+                },
+                {
+                  "type": "string",
+                  "enum": ["session.tool.input.progress"]
                 },
                 {
                   "type": "string",
@@ -10718,109 +11521,419 @@
                     "anyOf": [
                       {
                         "type": "string",
-                        "enum": [
-                          "location.shutdown",
-                          "models-dev.refreshed",
-                          "credential.updated",
-                          "credential.switched",
-                          "integration.updated",
-                          "provider.updated",
-                          "model.updated",
-                          "agent.updated",
-                          "session.created",
-                          "session.agent.selected",
-                          "session.model.selected",
-                          "session.moved",
-                          "session.renamed",
-                          "session.metadata.updated",
-                          "session.permissions",
-                          "session.viewed",
-                          "session.archived",
-                          "session.unarchived",
-                          "session.usage.updated",
-                          "session.deleted",
-                          "session.forked",
-                          "session.inbox.delivered",
-                          "session.inbox.enqueued",
-                          "session.inbox.cancelled",
-                          "session.inbox.delivery.changed",
-                          "session.execution.started",
-                          "session.execution.succeeded",
-                          "session.execution.failed",
-                          "session.execution.interrupted",
-                          "session.instructions.updated",
-                          "session.synthetic",
-                          "session.skill.activated",
-                          "session.shell.started",
-                          "session.shell.ended",
-                          "session.step.started",
-                          "session.step.first-token",
-                          "session.step.streamed",
-                          "session.step.ended",
-                          "session.step.failed",
-                          "session.text.started",
-                          "session.text.delta",
-                          "session.text.ended",
-                          "session.reasoning.started",
-                          "session.reasoning.delta",
-                          "session.reasoning.ended",
-                          "session.tool.input.started",
-                          "session.tool.input.delta",
-                          "session.tool.input.ended",
-                          "session.tool.called",
-                          "session.tool.durable",
-                          "session.tool.progress",
-                          "session.tool.success",
-                          "session.tool.failed",
-                          "session.retry.scheduled",
-                          "session.compaction.started",
-                          "session.compaction.delta",
-                          "session.compaction.ended",
-                          "session.compaction.failed",
-                          "session.revert.staged",
-                          "session.revert.cleared",
-                          "session.revert.committed",
-                          "filesystem.changed",
-                          "reference.updated",
-                          "permission.asked",
-                          "permission.replied",
-                          "plugin.updated",
-                          "project.updated",
-                          "worktree.updated",
-                          "worktree.resolved",
-                          "command.updated",
-                          "config.updated",
-                          "skill.updated",
-                          "pty.created",
-                          "pty.updated",
-                          "pty.exited",
-                          "pty.deleted",
-                          "persistent-pty.added",
-                          "persistent-pty.removed",
-                          "persistent-pty.updated",
-                          "shell.created",
-                          "shell.exited",
-                          "shell.deleted",
-                          "experimental.job.updated",
-                          "form.created",
-                          "form.replied",
-                          "form.cancelled",
-                          "websearch.updated",
-                          "experimental.push.updated",
-                          "artifact.updated",
-                          "session.status",
-                          "session.idle",
-                          "tui.prompt.append",
-                          "tui.command.execute",
-                          "tui.toast.show",
-                          "tui.session.select",
-                          "installation.updated",
-                          "installation.update-available",
-                          "vcs.branch.updated",
-                          "mcp.status.changed",
-                          "mcp.resources.changed",
-                          "experimental.mcp.event"
-                        ]
+                        "enum": ["location.shutdown"]
+                      },
+                      {
+                        "type": "string",
+                        "enum": ["models-dev.refreshed"]
+                      },
+                      {
+                        "type": "string",
+                        "enum": ["credential.updated"]
+                      },
+                      {
+                        "type": "string",
+                        "enum": ["credential.switched"]
+                      },
+                      {
+                        "type": "string",
+                        "enum": ["integration.updated"]
+                      },
+                      {
+                        "type": "string",
+                        "enum": ["provider.updated"]
+                      },
+                      {
+                        "type": "string",
+                        "enum": ["model.updated"]
+                      },
+                      {
+                        "type": "string",
+                        "enum": ["agent.updated"]
+                      },
+                      {
+                        "type": "string",
+                        "enum": ["session.created"]
+                      },
+                      {
+                        "type": "string",
+                        "enum": ["session.agent.selected"]
+                      },
+                      {
+                        "type": "string",
+                        "enum": ["session.model.selected"]
+                      },
+                      {
+                        "type": "string",
+                        "enum": ["session.moved"]
+                      },
+                      {
+                        "type": "string",
+                        "enum": ["session.renamed"]
+                      },
+                      {
+                        "type": "string",
+                        "enum": ["session.metadata.updated"]
+                      },
+                      {
+                        "type": "string",
+                        "enum": ["session.permissions"]
+                      },
+                      {
+                        "type": "string",
+                        "enum": ["session.viewed"]
+                      },
+                      {
+                        "type": "string",
+                        "enum": ["session.archived"]
+                      },
+                      {
+                        "type": "string",
+                        "enum": ["session.unarchived"]
+                      },
+                      {
+                        "type": "string",
+                        "enum": ["session.usage.updated"]
+                      },
+                      {
+                        "type": "string",
+                        "enum": ["session.deleted"]
+                      },
+                      {
+                        "type": "string",
+                        "enum": ["session.forked"]
+                      },
+                      {
+                        "type": "string",
+                        "enum": ["session.inbox.delivered"]
+                      },
+                      {
+                        "type": "string",
+                        "enum": ["session.inbox.enqueued"]
+                      },
+                      {
+                        "type": "string",
+                        "enum": ["session.inbox.cancelled"]
+                      },
+                      {
+                        "type": "string",
+                        "enum": ["session.inbox.delivery.changed"]
+                      },
+                      {
+                        "type": "string",
+                        "enum": ["session.execution.started"]
+                      },
+                      {
+                        "type": "string",
+                        "enum": ["session.execution.succeeded"]
+                      },
+                      {
+                        "type": "string",
+                        "enum": ["session.execution.failed"]
+                      },
+                      {
+                        "type": "string",
+                        "enum": ["session.execution.interrupted"]
+                      },
+                      {
+                        "type": "string",
+                        "enum": ["session.instructions.updated"]
+                      },
+                      {
+                        "type": "string",
+                        "enum": ["session.synthetic"]
+                      },
+                      {
+                        "type": "string",
+                        "enum": ["session.skill.activated"]
+                      },
+                      {
+                        "type": "string",
+                        "enum": ["session.shell.started"]
+                      },
+                      {
+                        "type": "string",
+                        "enum": ["session.shell.ended"]
+                      },
+                      {
+                        "type": "string",
+                        "enum": ["session.step.started"]
+                      },
+                      {
+                        "type": "string",
+                        "enum": ["session.step.first-token"]
+                      },
+                      {
+                        "type": "string",
+                        "enum": ["session.step.streamed"]
+                      },
+                      {
+                        "type": "string",
+                        "enum": ["session.step.ended"]
+                      },
+                      {
+                        "type": "string",
+                        "enum": ["session.step.failed"]
+                      },
+                      {
+                        "type": "string",
+                        "enum": ["session.text.started"]
+                      },
+                      {
+                        "type": "string",
+                        "enum": ["session.text.delta"]
+                      },
+                      {
+                        "type": "string",
+                        "enum": ["session.text.ended"]
+                      },
+                      {
+                        "type": "string",
+                        "enum": ["session.reasoning.started"]
+                      },
+                      {
+                        "type": "string",
+                        "enum": ["session.reasoning.delta"]
+                      },
+                      {
+                        "type": "string",
+                        "enum": ["session.reasoning.ended"]
+                      },
+                      {
+                        "type": "string",
+                        "enum": ["session.tool.input.started"]
+                      },
+                      {
+                        "type": "string",
+                        "enum": ["session.tool.input.delta"]
+                      },
+                      {
+                        "type": "string",
+                        "enum": ["session.tool.input.ended"]
+                      },
+                      {
+                        "type": "string",
+                        "enum": ["session.tool.input.progress"]
+                      },
+                      {
+                        "type": "string",
+                        "enum": ["session.tool.called"]
+                      },
+                      {
+                        "type": "string",
+                        "enum": ["session.tool.durable"]
+                      },
+                      {
+                        "type": "string",
+                        "enum": ["session.tool.progress"]
+                      },
+                      {
+                        "type": "string",
+                        "enum": ["session.tool.success"]
+                      },
+                      {
+                        "type": "string",
+                        "enum": ["session.tool.failed"]
+                      },
+                      {
+                        "type": "string",
+                        "enum": ["session.retry.scheduled"]
+                      },
+                      {
+                        "type": "string",
+                        "enum": ["session.compaction.started"]
+                      },
+                      {
+                        "type": "string",
+                        "enum": ["session.compaction.delta"]
+                      },
+                      {
+                        "type": "string",
+                        "enum": ["session.compaction.ended"]
+                      },
+                      {
+                        "type": "string",
+                        "enum": ["session.compaction.failed"]
+                      },
+                      {
+                        "type": "string",
+                        "enum": ["session.revert.staged"]
+                      },
+                      {
+                        "type": "string",
+                        "enum": ["session.revert.cleared"]
+                      },
+                      {
+                        "type": "string",
+                        "enum": ["session.revert.committed"]
+                      },
+                      {
+                        "type": "string",
+                        "enum": ["filesystem.changed"]
+                      },
+                      {
+                        "type": "string",
+                        "enum": ["reference.updated"]
+                      },
+                      {
+                        "type": "string",
+                        "enum": ["permission.asked"]
+                      },
+                      {
+                        "type": "string",
+                        "enum": ["permission.replied"]
+                      },
+                      {
+                        "type": "string",
+                        "enum": ["plugin.updated"]
+                      },
+                      {
+                        "type": "string",
+                        "enum": ["project.updated"]
+                      },
+                      {
+                        "type": "string",
+                        "enum": ["worktree.updated"]
+                      },
+                      {
+                        "type": "string",
+                        "enum": ["worktree.resolved"]
+                      },
+                      {
+                        "type": "string",
+                        "enum": ["command.updated"]
+                      },
+                      {
+                        "type": "string",
+                        "enum": ["config.updated"]
+                      },
+                      {
+                        "type": "string",
+                        "enum": ["skill.updated"]
+                      },
+                      {
+                        "type": "string",
+                        "enum": ["pty.created"]
+                      },
+                      {
+                        "type": "string",
+                        "enum": ["pty.updated"]
+                      },
+                      {
+                        "type": "string",
+                        "enum": ["pty.exited"]
+                      },
+                      {
+                        "type": "string",
+                        "enum": ["pty.deleted"]
+                      },
+                      {
+                        "type": "string",
+                        "enum": ["persistent-pty.added"]
+                      },
+                      {
+                        "type": "string",
+                        "enum": ["persistent-pty.removed"]
+                      },
+                      {
+                        "type": "string",
+                        "enum": ["persistent-pty.updated"]
+                      },
+                      {
+                        "type": "string",
+                        "enum": ["shell.created"]
+                      },
+                      {
+                        "type": "string",
+                        "enum": ["shell.exited"]
+                      },
+                      {
+                        "type": "string",
+                        "enum": ["shell.deleted"]
+                      },
+                      {
+                        "type": "string",
+                        "enum": ["experimental.job.updated"]
+                      },
+                      {
+                        "type": "string",
+                        "enum": ["form.created"]
+                      },
+                      {
+                        "type": "string",
+                        "enum": ["form.replied"]
+                      },
+                      {
+                        "type": "string",
+                        "enum": ["form.cancelled"]
+                      },
+                      {
+                        "type": "string",
+                        "enum": ["websearch.updated"]
+                      },
+                      {
+                        "type": "string",
+                        "enum": ["experimental.push.updated"]
+                      },
+                      {
+                        "type": "string",
+                        "enum": ["artifact.updated"]
+                      },
+                      {
+                        "type": "string",
+                        "enum": ["env_secret.updated"]
+                      },
+                      {
+                        "type": "string",
+                        "enum": ["session.status"]
+                      },
+                      {
+                        "type": "string",
+                        "enum": ["session.idle"]
+                      },
+                      {
+                        "type": "string",
+                        "enum": ["tui.prompt.append"]
+                      },
+                      {
+                        "type": "string",
+                        "enum": ["tui.command.execute"]
+                      },
+                      {
+                        "type": "string",
+                        "enum": ["tui.toast.show"]
+                      },
+                      {
+                        "type": "string",
+                        "enum": ["tui.session.select"]
+                      },
+                      {
+                        "type": "string",
+                        "enum": ["installation.updated"]
+                      },
+                      {
+                        "type": "string",
+                        "enum": ["installation.update-available"]
+                      },
+                      {
+                        "type": "string",
+                        "enum": ["vcs.branch.updated"]
+                      },
+                      {
+                        "type": "string",
+                        "enum": ["mcp.status.changed"]
+                      },
+                      {
+                        "type": "string",
+                        "enum": ["mcp.resources.changed"]
+                      },
+                      {
+                        "type": "string",
+                        "enum": ["experimental.mcp.event"]
+                      },
+                      {
+                        "type": "string",
+                        "enum": ["session.tool.input.progress"]
                       },
                       {
                         "type": "string",
@@ -14170,11 +15283,14 @@
             }
           },
           "404": {
-            "description": "ArtifactNotFoundError | LocationNotFoundError",
+            "description": "ProviderNotFoundError | ArtifactNotFoundError | LocationNotFoundError",
             "content": {
               "application/json": {
                 "schema": {
                   "anyOf": [
+                    {
+                      "$ref": "#/components/schemas/ProviderNotFoundErrorEncoded"
+                    },
                     {
                       "$ref": "#/components/schemas/ArtifactNotFoundErrorEncoded"
                     },
@@ -14289,11 +15405,14 @@
             }
           },
           "404": {
-            "description": "SessionNotFoundError | ArtifactNotFoundError | LocationNotFoundError",
+            "description": "ProviderNotFoundError | SessionNotFoundError | ArtifactNotFoundError | LocationNotFoundError",
             "content": {
               "application/json": {
                 "schema": {
                   "anyOf": [
+                    {
+                      "$ref": "#/components/schemas/ProviderNotFoundErrorEncoded"
+                    },
                     {
                       "$ref": "#/components/schemas/SessionNotFoundErrorEncoded"
                     },
@@ -14404,11 +15523,14 @@
             }
           },
           "404": {
-            "description": "ArtifactNotFoundError | LocationNotFoundError",
+            "description": "ProviderNotFoundError | ArtifactNotFoundError | LocationNotFoundError",
             "content": {
               "application/json": {
                 "schema": {
                   "anyOf": [
+                    {
+                      "$ref": "#/components/schemas/ProviderNotFoundErrorEncoded"
+                    },
                     {
                       "$ref": "#/components/schemas/ArtifactNotFoundErrorEncoded"
                     },
@@ -14548,6 +15670,230 @@
         },
         "description": "Serve HTML and static files from the local provider. Experimental: needs experimental.artifacts in the Location's config and may change without notice.",
         "summary": "View local artifact"
+      }
+    },
+    "/api/experimental/secret": {
+      "get": {
+        "tags": ["experimental"],
+        "operationId": "experimental.secret.list",
+        "parameters": [
+          {
+            "name": "projectID",
+            "in": "query",
+            "schema": {
+              "anyOf": [
+                {
+                  "$ref": "#/components/schemas/Project.ID"
+                }
+              ]
+            },
+            "required": false,
+            "description": "Optional project ID to include project-scoped secrets alongside global secrets."
+          },
+          {
+            "name": "scope",
+            "in": "query",
+            "schema": {
+              "anyOf": [
+                {
+                  "$ref": "#/components/schemas/EnvSecret.Scope"
+                }
+              ]
+            },
+            "required": false,
+            "description": "Optional scope filter: global or project."
+          }
+        ],
+        "security": [],
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "data": {
+                      "type": "array",
+                      "items": {
+                        "$ref": "#/components/schemas/EnvSecret.Summary"
+                      }
+                    }
+                  },
+                  "required": ["data"],
+                  "additionalProperties": false
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "InvalidRequestError",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/InvalidRequestErrorEncoded"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "UnauthorizedError",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/UnauthorizedErrorEncoded"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "ForbiddenError",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ForbiddenErrorEncoded"
+                }
+              }
+            }
+          }
+        },
+        "description": "List stored environment secret metadata (names, scopes, timestamps). Secret values are never returned. Experimental: may change without compatibility guarantees.",
+        "summary": "List environment secrets"
+      },
+      "put": {
+        "tags": ["experimental"],
+        "operationId": "experimental.secret.set",
+        "parameters": [],
+        "security": [],
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "data": {
+                      "$ref": "#/components/schemas/EnvSecret.Summary"
+                    }
+                  },
+                  "required": ["data"],
+                  "additionalProperties": false
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "InvalidRequestError",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/InvalidRequestErrorEncoded"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "UnauthorizedError",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/UnauthorizedErrorEncoded"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "ForbiddenError",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ForbiddenErrorEncoded"
+                }
+              }
+            }
+          }
+        },
+        "description": "Create or rotate a write-only environment secret in global or project scope. Experimental: may change without compatibility guarantees.",
+        "summary": "Set environment secret",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/EnvSecret.SetInput"
+              }
+            }
+          },
+          "required": true
+        }
+      },
+      "delete": {
+        "tags": ["experimental"],
+        "operationId": "experimental.secret.remove",
+        "parameters": [
+          {
+            "name": "name",
+            "in": "query",
+            "schema": {
+              "$ref": "#/components/schemas/EnvSecret.Name"
+            },
+            "required": true
+          },
+          {
+            "name": "scope",
+            "in": "query",
+            "schema": {
+              "$ref": "#/components/schemas/EnvSecret.Scope"
+            },
+            "required": true
+          },
+          {
+            "name": "projectID",
+            "in": "query",
+            "schema": {
+              "$ref": "#/components/schemas/Project.ID"
+            },
+            "required": false
+          }
+        ],
+        "security": [],
+        "responses": {
+          "204": {
+            "description": "<No Content>"
+          },
+          "400": {
+            "description": "InvalidRequestError",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/InvalidRequestErrorEncoded"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "UnauthorizedError",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/UnauthorizedErrorEncoded"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "ForbiddenError",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ForbiddenErrorEncoded"
+                }
+              }
+            }
+          }
+        },
+        "description": "Delete a stored environment secret by name and scope. Experimental: may change without compatibility guarantees.",
+        "summary": "Remove environment secret"
       }
     },
     "/api/experimental/job": {
@@ -18824,7 +20170,7 @@
       },
       "Artifact.Capability": {
         "type": "string",
-        "enum": ["static", "server-code", "sqlite", "durable-objects"]
+        "enum": ["static", "spa", "server-code", "sqlite", "kv", "blob", "cron", "durable-objects"]
       },
       "Artifact.Content": {
         "type": "object",
@@ -18837,9 +20183,19 @@
             "additionalProperties": {
               "type": "string"
             }
+          },
+          "omitted": {
+            "type": "object",
+            "additionalProperties": {
+              "type": "number"
+            }
+          },
+          "source": {
+            "type": "string",
+            "enum": ["live", "snapshot"]
           }
         },
-        "required": ["info", "files"],
+        "required": ["info", "files", "omitted", "source"],
         "additionalProperties": false
       },
       "Artifact.CreateInput": {
@@ -18859,6 +20215,9 @@
           },
           "provider": {
             "type": "string"
+          },
+          "visibility": {
+            "$ref": "#/components/schemas/Artifact.Visibility"
           },
           "sessionID": {
             "$ref": "#/components/schemas/Session.ID"
@@ -18892,6 +20251,9 @@
           "url": {
             "type": "string"
           },
+          "visibility": {
+            "$ref": "#/components/schemas/Artifact.Visibility"
+          },
           "time": {
             "$ref": "#/components/schemas/Artifact.Time"
           }
@@ -18914,11 +20276,20 @@
               "$ref": "#/components/schemas/Artifact.Capability"
             }
           },
+          "audiences": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/Artifact.Visibility"
+            }
+          },
+          "defaultAudience": {
+            "$ref": "#/components/schemas/Artifact.Visibility"
+          },
           "default": {
             "type": "boolean"
           }
         },
-        "required": ["id", "name", "capabilities", "default"],
+        "required": ["id", "name", "capabilities", "audiences", "defaultAudience", "default"],
         "additionalProperties": false
       },
       "Artifact.ProviderIDEncoded": {
@@ -18958,6 +20329,10 @@
         },
         "required": ["files"],
         "additionalProperties": false
+      },
+      "Artifact.Visibility": {
+        "type": "string",
+        "enum": ["local", "private", "public"]
       },
       "ArtifactNotFoundErrorEncoded": {
         "type": "object",
@@ -19060,7 +20435,7 @@
           "code": {
             "type": "string",
             "minLength": 1,
-            "description": "Code Mode JavaScript run on each trigger with no model (32 KB output cap). Call tools statically as tools.<ns>.<tool>(...) or tools[\"ns-name\"].tool(...); each is authorized once at creation to run unattended. A shell command still running at its timeout is stopped and the call throws; it never moves to the background. Receives input = { state, now, runs, args } (also globals): state starts null, now is epoch ms, runs counts earlier runs. Event triggers also receive input.event = { id, timestamp, data }; data follows the event type's payloadSchema. Return nothing, or { state?, done?, send? }. JSON state is kept for the next run; done: true stops. lastOutput shows the delivery target and any logs. Return at most one send per run. { send: { prompt } } steers the creating session; { send: { prompt, to: { subagent } } } starts a permitted child that does not report back. No session IDs. Omit send to stay quiet. A rejected send commits neither state nor done. Example code string: if (runs < 2) return; return { done: true, send: { prompt: \"Three checks elapsed. Review the build.\" } }"
+            "description": "Code Mode JavaScript run on each trigger with no model (32 KB output cap). Call tools statically as tools.<ns>.<tool>(...) or tools[\"ns-name\"].tool(...); each is authorized once at creation to run unattended. A shell command still running at its timeout is stopped and the call throws; it never moves to the background. Receives input = { state, now, runs, args } (also globals): state starts null, now is epoch ms, runs counts earlier runs. Event triggers also receive input.event = { id, timestamp, data }; data follows the event type's payloadSchema. Return nothing, or { state?, done?, send? }. JSON state is kept for the next run; done: true stops. lastOutput shows the delivery target and any logs. Return at most one send per run. { send: { prompt } } steers the creating session; { send: { prompt, to: { subagent, model? } } } starts a permitted child that does not report back, where model \"providerID/modelID\" (or \"providerID/modelID#variant\") picks the child's model. No session IDs. Omit send to stay quiet. A rejected send commits neither state nor done. Example code string: if (runs < 2) return; return { done: true, send: { prompt: \"Three checks elapsed. Review the build.\" } }"
           },
           "args": {}
         },
@@ -19153,6 +20528,9 @@
           "lastOutput": {
             "type": "string"
           },
+          "running": {
+            "type": "boolean"
+          },
           "state": {},
           "time": {
             "type": "object",
@@ -19224,6 +20602,9 @@
               },
               "subagent": {
                 "not": {}
+              },
+              "model": {
+                "not": {}
               }
             },
             "required": ["session"],
@@ -19237,6 +20618,11 @@
               },
               "session": {
                 "not": {}
+              },
+              "model": {
+                "type": "string",
+                "pattern": "^[^/#]+\\/[^#]+(?:#[^#]+)?$",
+                "description": "A model written \"providerID/modelID\", or \"providerID/modelID#variant\" to include a variant."
               }
             },
             "required": ["subagent"],
@@ -20036,6 +21422,73 @@
         },
         "additionalProperties": false
       },
+      "Config.Identity.CommandEncoded": {
+        "type": "object",
+        "properties": {
+          "type": {
+            "type": "string",
+            "enum": ["command"]
+          },
+          "name": {
+            "type": "string",
+            "description": "Name shown in messages, such as Acme SSO."
+          },
+          "command": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "Program and arguments that print a token: either the bare token, or JSON with \"token\" and an optional \"expires_at\" (ISO 8601 or Unix seconds). Runs on the machine running the opencode server."
+          }
+        },
+        "required": ["type", "name", "command"],
+        "additionalProperties": false
+      },
+      "Config.Identity.OidcEncoded": {
+        "type": "object",
+        "properties": {
+          "type": {
+            "type": "string",
+            "enum": ["oidc"]
+          },
+          "name": {
+            "type": "string",
+            "description": "Name of the sign-in, such as Acme SSO. Providers offer it as \"Sign in with <name>\" in /connect."
+          },
+          "issuer": {
+            "type": "string",
+            "description": "OpenID Connect issuer URL. Its endpoints are discovered from /.well-known/openid-configuration."
+          },
+          "client_id": {
+            "type": "string",
+            "description": "Client ID registered with the identity provider."
+          },
+          "client_secret": {
+            "type": "string"
+          },
+          "scope": {
+            "type": "string"
+          },
+          "token": {
+            "$ref": "#/components/schemas/Config.Identity.Token"
+          },
+          "callback_port": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 65535
+          },
+          "redirect_uri": {
+            "type": "string"
+          }
+        },
+        "required": ["type", "name", "issuer", "client_id"],
+        "additionalProperties": false
+      },
+      "Config.Identity.Token": {
+        "type": "string",
+        "enum": ["access", "id"],
+        "description": "Which token to send: \"access\" (default), the access token, or \"id\", the OpenID Connect ID token, for gateways that validate ID tokens."
+      },
       "Config.InfoEncoded": {
         "type": "object",
         "properties": {
@@ -20115,6 +21568,7 @@
                     "tool.use",
                     "experimental.tool.auto",
                     "experimental.permission.save",
+                    "experimental.server.pair",
                     "integration.connect",
                     "integration.use",
                     "mcp.use",
@@ -20395,6 +21849,19 @@
               "$ref": "#/components/schemas/Config.ProviderEncoded"
             }
           },
+          "identities": {
+            "type": "object",
+            "additionalProperties": {
+              "anyOf": [
+                {
+                  "$ref": "#/components/schemas/Config.Identity.OidcEncoded"
+                },
+                {
+                  "$ref": "#/components/schemas/Config.Identity.CommandEncoded"
+                }
+              ]
+            }
+          },
           "experimental": {
             "type": "object",
             "properties": {
@@ -20419,10 +21886,16 @@
               "console_watches": {
                 "type": "boolean"
               },
+              "model_promotions": {
+                "type": "boolean"
+              },
               "model_speeds": {
                 "type": "boolean"
               },
               "full_codemode": {
+                "type": "boolean"
+              },
+              "codemode_repl": {
                 "type": "boolean"
               },
               "codemode_agents": {
@@ -20449,10 +21922,22 @@
               "sqlite_fts": {
                 "type": "boolean"
               },
-              "google_ai_plan": {
+              "litellm": {
                 "type": "boolean"
               },
               "browser_stream_tunnel": {
+                "type": "boolean"
+              },
+              "identities": {
+                "type": "boolean"
+              },
+              "rich_media": {
+                "type": "boolean"
+              },
+              "mcp_apps": {
+                "type": "boolean"
+              },
+              "env_secrets": {
                 "type": "boolean"
               },
               "video_generate": {
@@ -20552,6 +22037,20 @@
                   }
                 ]
               },
+              "machine_relays": {
+                "anyOf": [
+                  {
+                    "type": "array",
+                    "items": {
+                      "type": "string"
+                    }
+                  },
+                  {
+                    "type": "boolean",
+                    "enum": [false]
+                  }
+                ]
+              },
               "policies": {
                 "type": "array",
                 "items": {
@@ -20564,6 +22063,7 @@
                         "tool.use",
                         "experimental.tool.auto",
                         "experimental.permission.save",
+                        "experimental.server.pair",
                         "integration.connect",
                         "integration.use",
                         "mcp.use",
@@ -20922,22 +22422,49 @@
           },
           "agents": {
             "type": "object",
+            "propertyNames": {
+              "type": "string",
+              "minLength": 1
+            },
+            "additionalProperties": {
+              "type": "object",
+              "properties": {
+                "model": {
+                  "anyOf": [
+                    {
+                      "$ref": "#/components/schemas/Config.ModelShort"
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ]
+                }
+              },
+              "additionalProperties": false
+            }
+          },
+          "experimental": {
+            "type": "object",
             "properties": {
-              "title": {
-                "type": "object",
-                "properties": {
-                  "model": {
-                    "anyOf": [
-                      {
-                        "$ref": "#/components/schemas/Config.ModelShort"
-                      },
-                      {
-                        "type": "null"
-                      }
-                    ]
+              "mcp_apps": {
+                "anyOf": [
+                  {
+                    "type": "boolean"
+                  },
+                  {
+                    "type": "null"
                   }
-                },
-                "additionalProperties": false
+                ]
+              },
+              "env_secrets": {
+                "anyOf": [
+                  {
+                    "type": "boolean"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
               }
             },
             "additionalProperties": false
@@ -21056,6 +22583,9 @@
           },
           "body": {
             "type": "object"
+          },
+          "identity": {
+            "type": "string"
           },
           "models": {
             "type": "object",
@@ -21212,6 +22742,15 @@
           },
           "status": {
             "$ref": "#/components/schemas/Connection.Status"
+          },
+          "experimental": {
+            "type": "object",
+            "properties": {
+              "identity": {
+                "type": "string"
+              }
+            },
+            "additionalProperties": false
           }
         },
         "required": ["type", "id", "label", "method"],
@@ -21386,6 +22925,70 @@
             "$ref": "#/components/schemas/Credential.External"
           }
         ]
+      },
+      "EnvSecret.ID": {
+        "type": "string",
+        "pattern": "^sec_"
+      },
+      "EnvSecret.Name": {
+        "type": "string",
+        "minLength": 1,
+        "maxLength": 128,
+        "description": "POSIX-style uppercase environment variable name (e.g. ELEVENLABS_API_KEY)."
+      },
+      "EnvSecret.Scope": {
+        "type": "string",
+        "enum": ["global", "project"]
+      },
+      "EnvSecret.SetInput": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "$ref": "#/components/schemas/EnvSecret.Name"
+          },
+          "value": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 65536
+          },
+          "scope": {
+            "$ref": "#/components/schemas/EnvSecret.Scope"
+          },
+          "projectID": {
+            "$ref": "#/components/schemas/Project.ID"
+          }
+        },
+        "required": ["name", "value", "scope"],
+        "additionalProperties": false
+      },
+      "EnvSecret.Summary": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "$ref": "#/components/schemas/EnvSecret.ID"
+          },
+          "name": {
+            "$ref": "#/components/schemas/EnvSecret.Name"
+          },
+          "scope": {
+            "$ref": "#/components/schemas/EnvSecret.Scope"
+          },
+          "projectID": {
+            "$ref": "#/components/schemas/Project.ID"
+          },
+          "timeCreated": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 9007199254740991
+          },
+          "timeUpdated": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 9007199254740991
+          }
+        },
+        "required": ["id", "name", "scope", "timeCreated", "timeUpdated"],
+        "additionalProperties": false
       },
       "Event.ID": {
         "type": "string",
@@ -24346,6 +25949,12 @@
                     "type": {
                       "type": "string",
                       "enum": ["iroh"]
+                    },
+                    "relays": {
+                      "type": "array",
+                      "items": {
+                        "type": "string"
+                      }
                     }
                   },
                   "required": ["type"],
@@ -24585,6 +26194,26 @@
         "required": ["_tag", "machine", "message"],
         "additionalProperties": false
       },
+      "Mcp.AppCallResult": {
+        "type": "object",
+        "properties": {
+          "isError": {
+            "type": "boolean"
+          },
+          "content": {
+            "type": "array",
+            "items": {
+              "type": "object"
+            }
+          },
+          "structuredContent": {},
+          "_meta": {
+            "type": "object"
+          }
+        },
+        "required": ["isError", "content"],
+        "additionalProperties": false
+      },
       "Mcp.LocalConfigEncoded": {
         "type": "object",
         "properties": {
@@ -24702,6 +26331,9 @@
               }
             ]
           },
+          "identity": {
+            "type": "string"
+          },
           "disabled": {
             "type": "boolean"
           },
@@ -24779,6 +26411,75 @@
         },
         "required": ["resources", "templates"],
         "additionalProperties": false
+      },
+      "Mcp.ResourceContent": {
+        "type": "object",
+        "properties": {
+          "server": {
+            "type": "string"
+          },
+          "uri": {
+            "type": "string"
+          },
+          "contents": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/Mcp.ResourceContentPart"
+            }
+          }
+        },
+        "required": ["server", "uri", "contents"],
+        "additionalProperties": false
+      },
+      "Mcp.ResourceContentPart": {
+        "anyOf": [
+          {
+            "type": "object",
+            "properties": {
+              "type": {
+                "type": "string",
+                "enum": ["text"]
+              },
+              "uri": {
+                "type": "string"
+              },
+              "text": {
+                "type": "string"
+              },
+              "mimeType": {
+                "type": "string"
+              },
+              "_meta": {
+                "type": "object"
+              }
+            },
+            "required": ["type", "uri", "text"],
+            "additionalProperties": false
+          },
+          {
+            "type": "object",
+            "properties": {
+              "type": {
+                "type": "string",
+                "enum": ["blob"]
+              },
+              "uri": {
+                "type": "string"
+              },
+              "blob": {
+                "type": "string"
+              },
+              "mimeType": {
+                "type": "string"
+              },
+              "_meta": {
+                "type": "object"
+              }
+            },
+            "required": ["type", "uri", "blob"],
+            "additionalProperties": false
+          }
+        ]
       },
       "Mcp.ResourceTemplate": {
         "type": "object",
@@ -25117,6 +26818,9 @@
             "properties": {
               "speed": {
                 "$ref": "#/components/schemas/Model.Speed"
+              },
+              "promotion": {
+                "$ref": "#/components/schemas/Model.Promotion"
               }
             },
             "additionalProperties": false
@@ -25189,6 +26893,19 @@
       "Model.MediaInput": {
         "type": "string",
         "enum": ["assets", "state", "root"]
+      },
+      "Model.Promotion": {
+        "type": "object",
+        "properties": {
+          "factor": {
+            "type": "number"
+          },
+          "until": {
+            "type": "string"
+          }
+        },
+        "required": ["factor", "until"],
+        "additionalProperties": false
       },
       "Model.ReasoningField": {
         "anyOf": [
@@ -26405,6 +28122,15 @@
           },
           "body": {
             "type": "object"
+          },
+          "experimental": {
+            "type": "object",
+            "properties": {
+              "identity": {
+                "type": "string"
+              }
+            },
+            "additionalProperties": false
           }
         },
         "required": ["id", "name", "activation", "package"],
@@ -28509,7 +30235,8 @@
           },
           "received": {
             "type": "integer",
-            "minimum": 0
+            "minimum": 0,
+            "maximum": 9007199254740991
           }
         },
         "required": ["status", "input"],
@@ -28647,6 +30374,529 @@
           }
         },
         "required": ["_tag", "sessionID", "message"],
+        "additionalProperties": false
+      },
+      "SessionContextUsage.Bucket": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "$ref": "#/components/schemas/SessionContextUsage.BucketID"
+          },
+          "tokens": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 9007199254740991
+          },
+          "count": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 9007199254740991
+          },
+          "items": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/SessionContextUsage.BucketItem"
+            }
+          },
+          "inTok": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 9007199254740991
+          },
+          "outTok": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 9007199254740991
+          }
+        },
+        "required": ["id", "tokens", "count", "items"],
+        "additionalProperties": false
+      },
+      "SessionContextUsage.BucketID": {
+        "type": "string",
+        "enum": [
+          "codemode",
+          "files",
+          "shell",
+          "agents",
+          "media",
+          "compaction",
+          "notices",
+          "skills",
+          "agents_global",
+          "agents_local",
+          "mcp",
+          "cm_catalog",
+          "baseline",
+          "reasoning",
+          "chat"
+        ]
+      },
+      "SessionContextUsage.BucketItem": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "label": {
+            "type": "string"
+          },
+          "tokens": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 9007199254740991
+          },
+          "chars": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 9007199254740991
+          },
+          "ref": {
+            "$ref": "#/components/schemas/SessionContextUsage.ItemRef"
+          },
+          "inTok": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 9007199254740991
+          },
+          "outTok": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 9007199254740991
+          }
+        },
+        "required": ["id", "label", "tokens", "chars"],
+        "additionalProperties": false
+      },
+      "SessionContextUsage.Cache": {
+        "type": "object",
+        "properties": {
+          "last": {
+            "$ref": "#/components/schemas/SessionContextUsage.CacheTokens"
+          },
+          "session": {
+            "$ref": "#/components/schemas/SessionContextUsage.CacheTokens"
+          },
+          "misses": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 9007199254740991
+          }
+        },
+        "required": ["last", "session", "misses"],
+        "additionalProperties": false
+      },
+      "SessionContextUsage.CacheTokens": {
+        "type": "object",
+        "properties": {
+          "input": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 9007199254740991
+          },
+          "cacheRead": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 9007199254740991
+          },
+          "cacheWrite": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 9007199254740991
+          }
+        },
+        "required": ["input", "cacheRead", "cacheWrite"],
+        "additionalProperties": false
+      },
+      "SessionContextUsage.Info": {
+        "type": "object",
+        "properties": {
+          "sessionID": {
+            "$ref": "#/components/schemas/Session.ID"
+          },
+          "throughSeq": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 9007199254740991
+          },
+          "compacted": {
+            "type": "boolean"
+          },
+          "compactionCount": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 9007199254740991
+          },
+          "estimatedTotal": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 9007199254740991
+          },
+          "window": {
+            "$ref": "#/components/schemas/SessionContextUsage.Window"
+          },
+          "cache": {
+            "$ref": "#/components/schemas/SessionContextUsage.Cache"
+          },
+          "media": {
+            "$ref": "#/components/schemas/SessionContextUsage.Media"
+          },
+          "prompt": {
+            "$ref": "#/components/schemas/SessionContextUsage.Prompt"
+          },
+          "buckets": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/SessionContextUsage.Bucket"
+            }
+          },
+          "steps": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/SessionContextUsage.Step"
+            }
+          }
+        },
+        "required": [
+          "sessionID",
+          "throughSeq",
+          "compacted",
+          "compactionCount",
+          "estimatedTotal",
+          "window",
+          "cache",
+          "media",
+          "prompt",
+          "buckets",
+          "steps"
+        ],
+        "additionalProperties": false
+      },
+      "SessionContextUsage.ItemRef": {
+        "type": "object",
+        "properties": {
+          "kind": {
+            "$ref": "#/components/schemas/SessionContextUsage.ItemRefKind"
+          },
+          "source": {
+            "type": "string"
+          },
+          "messageID": {
+            "$ref": "#/components/schemas/Session.Message.ID"
+          },
+          "partID": {
+            "type": "string"
+          },
+          "index": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 9007199254740991
+          },
+          "name": {
+            "type": "string"
+          },
+          "toolName": {
+            "type": "string"
+          }
+        },
+        "required": ["kind"],
+        "additionalProperties": false
+      },
+      "SessionContextUsage.ItemRefKind": {
+        "type": "string",
+        "enum": ["system", "tools", "instruction", "message", "part", "compaction"]
+      },
+      "SessionContextUsage.Media": {
+        "type": "object",
+        "properties": {
+          "count": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 9007199254740991
+          },
+          "bytes": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 9007199254740991
+          },
+          "dims": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/SessionContextUsage.MediaDim"
+            }
+          }
+        },
+        "required": ["count", "bytes"],
+        "additionalProperties": false
+      },
+      "SessionContextUsage.MediaDim": {
+        "type": "object",
+        "properties": {
+          "width": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 9007199254740991
+          },
+          "height": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 9007199254740991
+          },
+          "mime": {
+            "type": "string"
+          }
+        },
+        "required": ["width", "height", "mime"],
+        "additionalProperties": false
+      },
+      "SessionContextUsage.Prompt": {
+        "type": "object",
+        "properties": {
+          "source": {
+            "$ref": "#/components/schemas/SessionContextUsage.PromptSource"
+          },
+          "system": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/SessionContextUsage.PromptPart"
+            }
+          },
+          "tools": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/SessionContextUsage.PromptPart"
+            }
+          }
+        },
+        "required": ["source", "system", "tools"],
+        "additionalProperties": false
+      },
+      "SessionContextUsage.PromptPart": {
+        "type": "object",
+        "properties": {
+          "label": {
+            "type": "string"
+          },
+          "source": {
+            "type": "string"
+          },
+          "chars": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 9007199254740991
+          },
+          "tokens": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 9007199254740991
+          },
+          "text": {
+            "type": "string"
+          }
+        },
+        "required": ["label", "source", "chars", "tokens"],
+        "additionalProperties": false
+      },
+      "SessionContextUsage.PromptSource": {
+        "type": "string",
+        "enum": ["live", "estimated"]
+      },
+      "SessionContextUsage.RawInfo": {
+        "type": "object",
+        "properties": {
+          "sessionID": {
+            "$ref": "#/components/schemas/Session.ID"
+          },
+          "throughSeq": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 9007199254740991
+          },
+          "source": {
+            "$ref": "#/components/schemas/SessionContextUsage.PromptSource"
+          },
+          "model": {
+            "$ref": "#/components/schemas/Model.Ref"
+          },
+          "measuredPrompt": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 9007199254740991
+          },
+          "parts": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/SessionContextUsage.RawPart"
+            }
+          }
+        },
+        "required": ["sessionID", "throughSeq", "source", "measuredPrompt", "parts"],
+        "additionalProperties": false
+      },
+      "SessionContextUsage.RawPart": {
+        "type": "object",
+        "properties": {
+          "index": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 9007199254740991
+          },
+          "slot": {
+            "$ref": "#/components/schemas/SessionContextUsage.RawSlot"
+          },
+          "wire": {
+            "type": "string"
+          },
+          "role": {
+            "$ref": "#/components/schemas/SessionContextUsage.RawRole"
+          },
+          "category": {
+            "$ref": "#/components/schemas/SessionContextUsage.BucketID"
+          },
+          "title": {
+            "type": "string"
+          },
+          "chars": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 9007199254740991
+          },
+          "tokens": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 9007199254740991
+          },
+          "offsetTokens": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 9007199254740991
+          },
+          "meta": {
+            "type": "string"
+          },
+          "ref": {
+            "$ref": "#/components/schemas/SessionContextUsage.ItemRef"
+          },
+          "text": {
+            "type": "string"
+          }
+        },
+        "required": ["index", "slot", "wire", "role", "category", "title", "chars", "tokens", "offsetTokens"],
+        "additionalProperties": false
+      },
+      "SessionContextUsage.RawRole": {
+        "type": "string",
+        "enum": ["system", "tools", "user", "assistant", "tool"]
+      },
+      "SessionContextUsage.RawSlot": {
+        "type": "string",
+        "enum": ["system", "tools", "messages"]
+      },
+      "SessionContextUsage.Step": {
+        "type": "object",
+        "properties": {
+          "seq": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 9007199254740991
+          },
+          "messageID": {
+            "$ref": "#/components/schemas/Session.Message.ID"
+          },
+          "prompt": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 9007199254740991
+          },
+          "input": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 9007199254740991
+          },
+          "output": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 9007199254740991
+          },
+          "reasoning": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 9007199254740991
+          },
+          "cacheRead": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 9007199254740991
+          },
+          "cacheWrite": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 9007199254740991
+          },
+          "delta": {
+            "type": "integer",
+            "minimum": -9007199254740991,
+            "maximum": 9007199254740991
+          },
+          "primary": {
+            "$ref": "#/components/schemas/SessionContextUsage.BucketID"
+          },
+          "label": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "seq",
+          "messageID",
+          "prompt",
+          "input",
+          "output",
+          "reasoning",
+          "cacheRead",
+          "cacheWrite",
+          "delta",
+          "label"
+        ],
+        "additionalProperties": false
+      },
+      "SessionContextUsage.Window": {
+        "type": "object",
+        "properties": {
+          "measured": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 9007199254740991
+          },
+          "limit": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 9007199254740991
+          },
+          "compactionTrigger": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 9007199254740991
+          },
+          "reserve": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 9007199254740991
+          },
+          "lastOutput": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 9007199254740991
+          },
+          "lastReasoning": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 9007199254740991
+          },
+          "model": {
+            "$ref": "#/components/schemas/Model.Ref"
+          }
+        },
+        "required": ["measured", "limit", "lastOutput", "lastReasoning"],
         "additionalProperties": false
       },
       "SessionGenerateResponse": {
@@ -29890,6 +32140,9 @@
             "$ref": "#/components/schemas/session.tool.input.ended"
           },
           {
+            "$ref": "#/components/schemas/session.tool.input.progress"
+          },
+          {
             "$ref": "#/components/schemas/session.tool.called"
           },
           {
@@ -30013,6 +32266,9 @@
             "$ref": "#/components/schemas/artifact.updated"
           },
           {
+            "$ref": "#/components/schemas/env_secret.updated"
+          },
+          {
             "$ref": "#/components/schemas/SessionStatusUpdated"
           },
           {
@@ -30047,6 +32303,9 @@
           },
           {
             "$ref": "#/components/schemas/experimental.mcp.event"
+          },
+          {
+            "$ref": "#/components/schemas/session.tool.input.progress"
           },
           {
             "$ref": "#/components/schemas/experimental.space.resync"
@@ -30798,6 +33057,45 @@
               }
             },
             "required": ["integrationID", "credentialID"],
+            "additionalProperties": false
+          }
+        },
+        "required": ["id", "created", "type", "data"],
+        "additionalProperties": false
+      },
+      "env_secret.updated": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "$ref": "#/components/schemas/Event.ID"
+          },
+          "created": {
+            "type": "number"
+          },
+          "metadata": {
+            "type": "object"
+          },
+          "type": {
+            "type": "string",
+            "enum": ["env_secret.updated"]
+          },
+          "location": {
+            "$ref": "#/components/schemas/Location.Ref"
+          },
+          "data": {
+            "type": "object",
+            "properties": {
+              "name": {
+                "$ref": "#/components/schemas/EnvSecret.Name"
+              },
+              "scope": {
+                "$ref": "#/components/schemas/EnvSecret.Scope"
+              },
+              "projectID": {
+                "$ref": "#/components/schemas/Project.ID"
+              }
+            },
+            "required": ["name", "scope"],
             "additionalProperties": false
           }
         },
@@ -34709,6 +37007,50 @@
           }
         },
         "required": ["id", "created", "type", "durable", "data"],
+        "additionalProperties": false
+      },
+      "session.tool.input.progress": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "$ref": "#/components/schemas/Event.ID"
+          },
+          "created": {
+            "type": "number"
+          },
+          "metadata": {
+            "type": "object"
+          },
+          "type": {
+            "type": "string",
+            "enum": ["session.tool.input.progress"]
+          },
+          "location": {
+            "$ref": "#/components/schemas/Location.Ref"
+          },
+          "data": {
+            "type": "object",
+            "properties": {
+              "sessionID": {
+                "$ref": "#/components/schemas/Session.ID"
+              },
+              "assistantMessageID": {
+                "$ref": "#/components/schemas/Session.Message.ID"
+              },
+              "id": {
+                "type": "string"
+              },
+              "received": {
+                "type": "integer",
+                "minimum": 0,
+                "maximum": 9007199254740991
+              }
+            },
+            "required": ["sessionID", "assistantMessageID", "id", "received"],
+            "additionalProperties": false
+          }
+        },
+        "required": ["id", "created", "type", "data"],
         "additionalProperties": false
       },
       "session.tool.input.started": {

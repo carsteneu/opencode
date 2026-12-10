@@ -25,15 +25,6 @@ const Options = Schema.Struct({
 })
 export type OptionsInput = typeof Options.Type
 
-const Body = Schema.Struct({
-  ...OpenAIChat.bodyFields,
-  thinking: Options.fields.thinking,
-  do_sample: Options.fields.doSample,
-  response_format: Options.fields.responseFormat,
-  request_id: Options.fields.requestID,
-  user_id: Options.fields.userID,
-})
-
 // Tool streaming was introduced in GLM-4.6; later versions inherit support.
 const supportsToolStreaming = (modelID: string) => {
   const match = /(?:^|\/)glm-(\d+)(?:\.(\d+))?(?:-|$)/i.exec(modelID)
@@ -66,7 +57,7 @@ export const capabilities = { tools: { strict: false } } satisfies Capabilities
 export const protocol = Protocol.make({
   id: "zai-chat",
   lowersDocument: OpenAIChat.lowersDocument,
-  body: { schema: Body, from: fromRequest },
+  body: { from: fromRequest },
   stream: OpenAIChat.protocol.stream,
 })
 

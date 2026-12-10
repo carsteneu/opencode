@@ -5,15 +5,8 @@ import { Base64 } from "effect/encoding"
 import { HttpClientRequest } from "effect/http"
 import { ProviderID } from "./schema/ids.js"
 import { AIError, InvalidProviderOutputError, InvalidRequestError } from "./schema/errors.js"
-import { ProviderMetadata } from "./schema/options.js"
-import {
-  CurrentMiddleware,
-  type HttpMiddleware,
-  responseBytes,
-  responseHttp,
-  responseStream,
-  Service,
-} from "./route/executor-service.js"
+import { NativeMetadata } from "./schema/options.js"
+import { RequestExecutor, type HttpMiddleware } from "./route/executor.js"
 import { detectMediaType, fileMediaType } from "./utils/media-type.js"
 
 export { detectMediaType } from "./utils/media-type.js"
@@ -140,7 +133,7 @@ export class Asset {
   readonly info?: Info
   /** Epoch milliseconds after which a `url` source stops resolving. */
   readonly expiresAt?: number
-  readonly providerMetadata?: ProviderMetadata
+  readonly native?: NativeMetadata
   /** Transient download credentials for `url` sources; see `Asset.Input.headers`. */
   readonly headers?: Record<string, string>
   /** Middleware for downloading a `url` source; see `Asset.Input.middleware`. */
@@ -161,7 +154,7 @@ export class Asset {
     this.kind = kindOf(this.mediaType)
     this.info = input.info
     this.expiresAt = input.source.type === "url" ? input.source.expiresAt : undefined
-    this.providerMetadata = input.providerMetadata
+    this.native = input.native
     this.headers = input.source.type === "url" ? input.headers : undefined
     this.middleware = input.source.type === "url" ? input.middleware : undefined
   }
@@ -176,10 +169,10 @@ export class Asset {
   }
 
   /**
-   * Decoded payload; downloads `url` sources through the request executor and caches the result. Effect API: from
+   * Decoded payload; downloads `url` sources through the `HttpClient` in context and caches the result. Effect API: from
    * `@opencode/ai`, use `ai.bytes(asset)`.
    */
-  bytes(): Effect.Effect<Uint8Array, AIError, Service> {
+  bytes(): Effect.Effect<Uint8Array, AIError, RequestExecutor.Http> {
     return Effect.suspend(() => {
       const source = this.source
       if (source.type === "bytes") return Effect.succeed(source.data)
@@ -200,7 +193,7 @@ export class Asset {
    * The payload as a byte stream; `url` sources stream from the network without being buffered or cached. Effect API:
    * from `@opencode/ai`, use `ai.chunks(asset)`.
    */
-  stream(): Stream.Stream<Uint8Array, AIError, Service> {
+  stream(): Stream.Stream<Uint8Array, AIError, RequestExecutor.Http> {
     const source = this.source
     if (source.type !== "url" || this.#bytes !== undefined) return Stream.fromEffect(this.bytes())
     return Stream.unwrap(
@@ -209,7 +202,7 @@ export class Asset {
   }
 
   /** Effect API: from `@opencode/ai`, use `ai.base64(asset)`. */
-  base64(): Effect.Effect<string, AIError, Service> {
+  base64(): Effect.Effect<string, AIError, RequestExecutor.Http> {
     return Effect.suspend(() => {
       const source = this.source
       if (source.type === "base64") return Effect.succeed(source.data)
@@ -219,7 +212,7 @@ export class Asset {
   }
 
   /** Effect API: from `@opencode/ai`, use `ai.dataUrl(asset)`. */
-  dataUrl(): Effect.Effect<string, AIError, Service> {
+  dataUrl(): Effect.Effect<string, AIError, RequestExecutor.Http> {
     return this.base64().pipe(Effect.map((data) => `data:${this.mediaType};base64,${data}`))
   }
 
@@ -232,7 +225,7 @@ export class Asset {
     return {
       source: source.type === "bytes" ? { ...source, data: Base64.encode(source.data) } : source,
       info: this.info,
-      providerMetadata: this.providerMetadata,
+      native: this.native,
     }
   }
 
@@ -240,12 +233,10 @@ export class Asset {
    * Pull `url` sources into owned bytes before the URL expires. Inline sources return themselves. Effect API: from
    * `@opencode/ai`, use `ai.materialize(asset)`.
    */
-  materialize(): Effect.Effect<Asset, AIError, Service> {
+  materialize(): Effect.Effect<Asset, AIError, RequestExecutor.Http> {
     if (this.source.type === "bytes" || this.source.type === "base64") return Effect.succeed(this)
     return this.bytes().pipe(
-      Effect.map((data) =>
-        bytes(data, this.source.mediaType, { info: this.info, providerMetadata: this.providerMetadata }),
-      ),
+      Effect.map((data) => bytes(data, this.source.mediaType, { info: this.info, native: this.native })),
     )
   }
 }
@@ -254,7 +245,7 @@ export namespace Asset {
   export interface Input {
     readonly source: Source
     readonly info?: Info
-    readonly providerMetadata?: ProviderMetadata
+    readonly native?: NativeMetadata
     /**
      * Headers required to download a `url` source, such as a provider API key.
      * They are runtime-only: never part of `source`, `toJSON()`, or `AssetSchema`, so a persisted asset cannot leak
@@ -263,7 +254,7 @@ export namespace Asset {
     readonly headers?: Record<string, string>
     /**
      * Middleware for downloading a `url` source, runtime-only like `headers`. A download never uses the caller's
-     * scoped middleware (`RequestExecutor.withMiddleware`), so hooks that add provider credentials can't reach another
+     * scoped middleware (`AI.withMiddleware`), so hooks that add provider credentials can't reach another
      * host. Routes set this to that middleware only for result URLs on the provider's origin.
      */
     readonly middleware?: HttpMiddleware
@@ -274,13 +265,13 @@ export namespace Asset {
 export const AssetEncoded = Schema.Struct({
   source: Source,
   info: Schema.optional(Info),
-  providerMetadata: Schema.optional(ProviderMetadata),
+  native: Schema.optional(NativeMetadata),
 }).annotate({ identifier: "Media.AssetEncoded" })
 
 const encodeAsset = (asset: Asset): typeof AssetEncoded.Type => ({
   source: asset.source,
   info: asset.info,
-  providerMetadata: asset.providerMetadata,
+  native: asset.native,
 })
 
 const AssetInstance = Schema.declare((value): value is Asset => value instanceof Asset, {
@@ -315,15 +306,15 @@ const download = Effect.fn("Media.download")(function* (
   middleware: HttpMiddleware | undefined,
   limit?: number,
 ) {
-  const executor = yield* Service
+  const executor = yield* RequestExecutor.current
   const response = yield* executor
     .execute(HttpClientRequest.get(source.url).pipe(HttpClientRequest.setHeaders(headers ?? {})))
-    .pipe(Effect.provideService(CurrentMiddleware, middleware))
-  const http = responseHttp(response)
+    .pipe(Effect.provideService(RequestExecutor.CurrentMiddleware, middleware))
+  const http = RequestExecutor.responseHttp(response)
   const capped = limit ?? (declaresImage(response.headers) ? MAX_IMAGE_DOWNLOAD_BYTES : undefined)
   // Only the capped read streams. Unbounded downloads keep the buffered read so their allocation pattern is unchanged.
-  if (capped === undefined) return yield* responseBytes(response)
-  return yield* responseStream(response).pipe(
+  if (capped === undefined) return yield* RequestExecutor.responseBytes(response)
+  return yield* RequestExecutor.responseStream(response).pipe(
     Stream.runFoldEffect(
       () => ({ chunks: [] as Array<Uint8Array>, bytes: 0 }),
       (acc, chunk) => {
@@ -359,19 +350,20 @@ const declaresImage = (headers: Record<string, string>) =>
   Object.entries(headers).some(
     ([name, value]) => name.toLowerCase() === "content-type" && value.trim().toLowerCase().startsWith("image/"),
   )
+
 const downloadStream = Effect.fn("Media.downloadStream")(function* (
   source: Extract<Source, { readonly type: "url" }>,
   headers: Record<string, string> | undefined,
   middleware: HttpMiddleware | undefined,
   limit?: number,
 ) {
-  const executor = yield* Service
+  const executor = yield* RequestExecutor.current
   const response = yield* executor
     .execute(HttpClientRequest.get(source.url).pipe(HttpClientRequest.setHeaders(headers ?? {})))
-    .pipe(Effect.provideService(CurrentMiddleware, middleware))
-  const http = responseHttp(response)
+    .pipe(Effect.provideService(RequestExecutor.CurrentMiddleware, middleware))
+  const http = RequestExecutor.responseHttp(response)
   let received = 0
-  return responseStream(response).pipe(
+  return RequestExecutor.responseStream(response).pipe(
     // The cap covers the streaming path too: `write` streams to disk, so an unbounded body would fill it.
     Stream.tap((chunk) => {
       received += chunk.byteLength
@@ -489,7 +481,10 @@ export const file = (path: string, options?: AssetOptions): Effect.Effect<Asset,
  * file next to `path` that replaces it only once the download finished, so a failed download leaves an existing file as
  * it was.
  */
-export const write = (asset: Asset, path: string): Effect.Effect<void, AIError, FileSystem.FileSystem | Service> =>
+export const write = (
+  asset: Asset,
+  path: string,
+): Effect.Effect<void, AIError, FileSystem.FileSystem | RequestExecutor.Http> =>
   Effect.gen(function* () {
     const fs = yield* FileSystem.FileSystem
     const temporary = `${path}.${crypto.randomUUID()}.tmp`
