@@ -25,8 +25,9 @@ export const view = <View extends Api.AnyApi>(api: Api.Any, modelID: string): Vi
     baseURL,
     metadataKey: api.metadataKey,
     // Core reads this off the model's api to decide whether an office attachment can travel or must become a
-    // visible notice, and a view that hides it turns every office attachment into a notice.
-    lowersDocument: api.lowersDocument,
+    // visible notice, and a view that hides it turns every office attachment into a notice. Only a language
+    // api carries it, so the field is read through the union member that has it.
+    lowersDocument: "lowersDocument" in api ? api.lowersDocument : undefined,
     with: (patch: never) => view(record.with(patch), modelID),
     [API_INTERNAL]: record,
   }
