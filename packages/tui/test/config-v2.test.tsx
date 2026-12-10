@@ -126,9 +126,11 @@ test("shows the TPS default in session settings", () => {
 })
 
 test("shows transcript verbosity in session settings", () => {
+  // This fork keeps `medium` as the default, because its transcript shows reasoning and tool results
+  // individually; upstream defaults to the summarized `low`.
   expect(settings.find((setting) => setting.path.join(".") === "session.verbosity")).toMatchObject({
     category: "Session",
-    default: "low",
+    default: "medium",
     values: ["low", "medium", "high"],
   })
 })
