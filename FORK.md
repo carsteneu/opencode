@@ -30,16 +30,24 @@ That reads the fork channel and installs the newest prerequisite from it. `packa
 is the single place that defines repository, channel, tag pattern and asset names; the updater and
 the build script both read it, so they cannot drift apart.
 
-The published asset is `opencode-linux-x64.tar.gz` — a gzipped tar with the executable as its only
-member, with `opencode-linux-x64.tar.gz.sha256` beside it. It is compressed because the executable
-alone is about 260 MiB and the updater refuses a download past 256 MiB; the archive is roughly half
-that. Releases before `2.4.5-patched.2` carry the raw executable instead, which the updater still
+The published assets are `opencode-linux-x64.tar.gz` — a gzipped tar with the executable as its only
+member, with `opencode-linux-x64.tar.gz.sha256` beside it — plus the raw name `opencode-linux-x64`
+with its own `.sha256` sidecar. The binary is compressed because the executable alone is about
+260 MiB and the updater refuses a download past 256 MiB; the archive is roughly half that. Releases
+before `2.4.5-patched.2` carry the raw executable under that name instead, which the updater still
 accepts.
 
-Installs older than `2.4.5-patched.2` have to be updated by hand **once**: their updater looks for
-the raw name and cannot unpack, so download both assets, run `sha256sum -c`, extract the member,
-`chmod 755` it and move it over the installed binary. From `2.4.5-patched.2` on, `opencode upgrade`
-works as written above. The frozen 1.x line stays on the last release that carried the raw name.
+Installs older than `2.4.5-patched.2` cross over automatically from `2.5.1-patched.2` on: their
+updater looks only for the raw name, and that asset is now a small bridge stub. The old updater
+downloads the stub (far below its download cap), verifies it and passes its `--version` probe —
+the stub answers with the bare version and does no network work — then installs the stub. On the
+next launch the stub downloads the same release's tar.gz pair, verifies the checksum, replaces
+itself with the real binary and execs it. Installs from `2.4.5-patched.2` on use the tar.gz pair
+directly and ignore the stub. The frozen 1.x line selects by the raw name too, so it crosses
+through the stub into the newest prerelease on this shared channel, as it already did. Manual
+steps remain only for an install that cannot run the stub's prerequisites (`curl`, `sha256sum`,
+`tar`): download the tar.gz pair by hand, run `sha256sum -c`, extract the member, `chmod 755` it
+and move it over the installed binary.
 
 After the binary changes, restart the background service:
 
