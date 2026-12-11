@@ -59,7 +59,7 @@ opencode service restart
 still runs the old code. The restart also ends every agent currently running, so do it between
 tasks, not in the middle of one.
 
-Only Linux x64 is built: one asset, `opencode-linux-x64`, plus a `.sha256` sidecar. There is no
+Only Linux x64 is built: the tar.gz pair plus the bridge-stub pair described above. There is no
 macOS or Windows build, and the updater reports no update on other platforms rather than failing.
 
 ## What this fork adds
@@ -82,8 +82,10 @@ not exist upstream, so a manifest merge must never replace that file wholesale.
 1. `workingv2` clean and in sync with `fork/workingv2`.
 2. `bun run check` green.
 3. Tag `2.3.0-patched.N` on the merge commit, push the tag.
-4. CI builds `opencode-linux-x64` and publishes a prerelease.
-5. Verify the download against the `.sha256` sidecar before installing it.
+4. CI builds the Linux x64 binary and packs it as the tar.gz pair.
+5. It adds the bridge stub under the raw name with its sidecar and publishes a prerelease carrying
+   all four assets.
+6. Verify the download against the `.sha256` sidecar before installing it.
 
 Versions in the `patched` channel are ordered by version, not by date, and every release is a
 prerelease.

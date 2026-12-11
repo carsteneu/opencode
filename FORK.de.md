@@ -26,7 +26,7 @@ opencode service restart
 
 `opencode run` spricht mit diesem Dienst, nicht mit dem Binary auf der Platte. Ohne den Neustart läuft eine neue Sitzung weiterhin mit dem alten Code. Der Neustart beendet zugleich jeden laufenden Agenten, gehört also zwischen zwei Aufgaben und nicht mitten in eine Aufgabe.
 
-Gebaut wird ausschließlich für Linux x64. Es entsteht genau ein Asset (`opencode-linux-x64`) samt `.sha256`-Datei. Für macOS und Windows gibt es keinen Build; der Updater meldet dort kein Update, statt zu scheitern.
+Gebaut werden ausschließlich für Linux x64: das Tar-Paar und der Bridge-Stub samt Prüfsumme, der den Roh-Namen trägt. Für macOS und Windows gibt es keinen Build; der Updater meldet dort kein Update, statt zu scheitern.
 
 ## Was dieser Fork ergänzt
 
@@ -49,8 +49,9 @@ Skripte, die nur der Fork kennt, stehen in `packages/cli/package.json`: `build:p
 1. `workingv2` ist sauber und deckungsgleich mit `fork/workingv2`.
 2. `bun run check` läuft grün.
 3. Das Tag `2.3.0-patched.N` sitzt auf dem Merge-Commit und wird übertragen.
-4. Die CI baut `opencode-linux-x64` und veröffentlicht eine Vorabversion.
-5. Der Download wird gegen die `.sha256`-Datei geprüft, bevor er installiert wird.
+4. Die CI baut das Binary für Linux x64 und packt es als Tar-Paar.
+5. Den Bridge-Stub unter dem Roh-Namen samt Prüfsumme ergänzt sie und veröffentlicht eine Vorabversion mit allen vier Assets.
+6. Der Download wird gegen die `.sha256`-Datei geprüft, bevor er installiert wird.
 
 Versionen im Kanal `patched` sind nach Version geordnet und nicht nach Datum; jede Veröffentlichung ist eine Vorabversion.
 
