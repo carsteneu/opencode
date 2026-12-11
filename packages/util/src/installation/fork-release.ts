@@ -14,11 +14,16 @@ export * as ForkRelease from "./fork-release.js"
  *   assets      opencode-linux-x64.tar.gz     gzipped tar with one member,
  *                                             opencode-linux-x64, the binary
  *               opencode-linux-x64.tar.gz.sha256   "<hex>  opencode-linux-x64.tar.gz"
+ *               opencode-linux-x64            bridge stub (see legacyAssetName)
+ *               opencode-linux-x64.sha256     "<hex>  opencode-linux-x64"
  *
  * The binary is shipped compressed because the updater caps a download at 256 MiB
  * and the executable alone is past that; the archive is about half the size. An
  * older client that only knows the raw name finds no asset pair and refuses
- * cleanly instead of writing an archive over its own binary.
+ * cleanly instead of writing an archive over its own binary — except that current
+ * releases also carry the bridge stub under that name, which carries an old
+ * install across: it answers the old updater's version probe and, on next
+ * launch, downloads the tar.gz pair of the same release and replaces itself.
  *
  * Sharing the channel and ordering it by version has two consequences that are
  * accepted deliberately, not oversights:
@@ -58,14 +63,16 @@ export function asset(platform: string = process.platform, arch: string = proces
 
 // Releases published before the binary was compressed carry the raw executable under this
 // name. An updater that knows both forms still installs them; an old updater that knows only
-// this one refuses the compressed pair instead of unpacking nothing.
-const legacyAsset = "opencode-linux-x64"
+// this one refuses the compressed pair instead of unpacking nothing. Current releases carry
+// the bridge stub under this name instead of the executable: both shapes stay installable by
+// design, and an updater that knows both forms prefers the compressed pair above.
+export const legacyAssetName = "opencode-linux-x64"
 
 /** Names an installed updater accepts, newest contract first. */
 export function assetCandidates(platform: string = process.platform, arch: string = process.arch) {
   const current = asset(platform, arch)
   if (!current) return []
-  return [current, legacyAsset]
+  return [current, legacyAssetName]
 }
 
 /** Whether an asset holds an archive that has to be unpacked before it can be installed. */

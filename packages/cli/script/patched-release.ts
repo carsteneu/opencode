@@ -5,6 +5,7 @@ import path from "path"
 import { Schema } from "effect"
 import { ForkRelease } from "@opencode/util/installation/fork-release"
 import { reportedVersion } from "../src/services/updater-action"
+import { bridgeStub } from "./patched-bridge"
 import { composeReleaseNotes, readNotes } from "./patched-release-notes"
 import { releaseCommits } from "./patched-release-commits"
 import { newestPublished, planForkRelease, releaseBase, type KnownRelease } from "./patched-release-plan"
@@ -44,6 +45,8 @@ const version = ForkRelease.version(argument)!
 const asset = ForkRelease.asset()
 if (!asset) throw new Error("Patched releases are built for Linux x64 only")
 const checksumAsset = ForkRelease.checksumAsset(asset)
+const bridgeAsset = ForkRelease.legacyAssetName
+const bridgeChecksumAsset = ForkRelease.checksumAsset(bridgeAsset)
 // `--draft` runs the publish path but stops after the draft has been verified, so the
 // uploaded assets can be inspected before they become visible to the update channel.
 const draft = process.argv.includes("--draft")
@@ -154,6 +157,22 @@ while (true) {
 }
 await Bun.write(checksum, ForkRelease.checksumFile(hash.digest("hex"), asset))
 
+// The bridge stub rides under the legacy raw name so an updater older than 2.4.5-patched.2
+// can install it (the real binary is past its download cap) and bootstrap the tar.gz pair
+// above on next launch. It is staged in its own directory: the raw name at the output root
+// is the staged real executable the probes and the smoke test run below.
+const bridgeDirectory = path.join(output, "bridge")
+await mkdir(bridgeDirectory, { recursive: true })
+const bridge = path.join(bridgeDirectory, bridgeAsset)
+const bridgeChecksum = path.join(bridgeDirectory, bridgeChecksumAsset)
+const stub = bridgeStub(version)
+await Bun.write(bridge, stub)
+await chmod(bridge, 0o755)
+await Bun.write(
+  bridgeChecksum,
+  ForkRelease.checksumFile(new Bun.CryptoHasher("sha256").update(stub).digest("hex"), bridgeAsset),
+)
+
 // Only the asset sizes need the build; everything else was read before it.
 const body =
   inputs === undefined
@@ -164,6 +183,8 @@ const body =
         assets: [
           { name: asset!, size: Bun.file(binary).size },
           { name: checksumAsset, size: Bun.file(checksum).size },
+          { name: bridgeAsset, size: Bun.file(bridge).size },
+          { name: bridgeChecksumAsset, size: Bun.file(bridgeChecksum).size },
         ],
       })
 
@@ -173,6 +194,12 @@ if (reportedVersion(built) !== version) throw new Error(`Built ${reportedVersion
 // compares the probe output verbatim, so a prefix would abort a transfer after the download and
 // the checksum: refuse to publish a binary that reports anything but the bare version.
 if (built !== version) throw new Error(`Built binary reports ${JSON.stringify(built)}, expected exactly ${version}`)
+
+// The stub's probe is the only thing an old updater ever runs before installing it, so it
+// has to answer here too: bare version, exactly as printed, before anything is uploaded.
+const bridgeBuilt = (await run([bridge, "--version"], packageDir)).trim()
+if (bridgeBuilt !== version)
+  throw new Error(`Bridge stub reports ${JSON.stringify(bridgeBuilt)}, expected exactly ${version}`)
 
 // The repository is a constant of the release contract, so this scan proves the contract is
 // compiled into the artifact. The channel itself is proven above: a build that lost the
@@ -204,6 +231,8 @@ if (publish) {
 
 console.log(`Prepared ${binary}`)
 console.log(`Prepared ${checksum}`)
+console.log(`Prepared ${bridge}`)
+console.log(`Prepared ${bridgeChecksum}`)
 if (!publish) {
   if (dryRun) {
     console.log("")
@@ -254,12 +283,17 @@ if (plan.action === "create") {
   )
 }
 
-await run(["gh", "release", "upload", version, binary, checksum, "--repo", ForkRelease.repository, "--clobber"], root)
+await run(
+  ["gh", "release", "upload", version, binary, checksum, bridge, bridgeChecksum, "--repo", ForkRelease.repository, "--clobber"],
+  root,
+)
 
 const staged = await getRelease(version)
 if (!staged) throw new Error(`Draft release ${version} disappeared after upload`)
 const binarySize = Bun.file(binary).size
 const checksumSize = Bun.file(checksum).size
+const bridgeSize = Bun.file(bridge).size
+const bridgeChecksumSize = Bun.file(bridgeChecksum).size
 const assets = new Map(staged.assets.map((item) => [item.name, item.size]))
 // GitHub documents target_commitish as unused when the tag already exists, so on the tag
 // route it can name something other than this commit even though the release is bound to
@@ -276,7 +310,9 @@ if (
   staged.tagName !== version ||
   !commitishIsHead ||
   assets.get(asset) !== binarySize ||
-  assets.get(checksumAsset) !== checksumSize
+  assets.get(checksumAsset) !== checksumSize ||
+  assets.get(bridgeAsset) !== bridgeSize ||
+  assets.get(bridgeChecksumAsset) !== bridgeChecksumSize
 ) {
   throw new Error(`Draft release verification failed: ${JSON.stringify(staged)}`)
 }
@@ -287,8 +323,16 @@ const remoteChecksum = await run(
 if (remoteChecksum !== (await Bun.file(checksum).text())) {
   throw new Error("Uploaded checksum asset does not match locally")
 }
+const remoteBridgeChecksum = await run(
+  ["gh", "release", "download", version, "--repo", ForkRelease.repository, "--pattern", bridgeChecksumAsset, "--output", "-"],
+  root,
+)
+if (remoteBridgeChecksum !== (await Bun.file(bridgeChecksum).text())) {
+  throw new Error("Uploaded bridge checksum asset does not match locally")
+}
 console.log(
-  `Verified draft: ${asset} (${binarySize} bytes) and ${checksumAsset} (${checksumSize} bytes), checksum round-trip identical`,
+  `Verified draft: ${asset} (${binarySize} bytes) and ${checksumAsset} (${checksumSize} bytes), ` +
+    `${bridgeAsset} (${bridgeSize} bytes) and ${bridgeChecksumAsset} (${bridgeChecksumSize} bytes), checksum round-trips identical`,
 )
 if (plan.action === "resume") {
   // The plan resumes only a draft that belongs to this release, so refreshing its body writes

@@ -155,6 +155,14 @@ function finish(lines: string[], input: ReleaseNotesInput) {
     ...input.assets.map((asset) => `| \`${asset.name}\` | ${sizes.format(asset.size)} |`),
     "",
     "The `.sha256` sidecar holds the SHA-256 digest and the asset name, so `sha256sum -c` verifies the download.",
+  )
+  const names = input.assets.map((asset) => asset.name)
+  if (names.includes(ForkRelease.asset()!) && names.includes(ForkRelease.legacyAssetName))
+    lines.push(
+      "",
+      `The raw \`${ForkRelease.legacyAssetName}\` asset is a small bridge stub, not the binary: an updater older than the tar.gz contract installs it, and on its next start the stub downloads the tar.gz pair above, verifies it and replaces itself with the real binary. An updater that knows the tar.gz pair ignores the stub. The frozen 1.x line crosses through the stub into the newest prerelease on this shared channel.`,
+    )
+  lines.push(
     "",
     "## Updating",
     "",
