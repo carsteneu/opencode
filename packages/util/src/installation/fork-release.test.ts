@@ -96,6 +96,25 @@ describe("fork release contract", () => {
     expect(ForkRelease.candidates([complete, draft, published, partial, unreachable])).toEqual([complete])
   })
 
+  test("keeps a release carrying both pairs a candidate, selected through the tar.gz pair", () => {
+    const tarball = ForkRelease.asset("linux", "x64")
+    if (!tarball) return
+    const both = {
+      ...complete,
+      assets: [
+        ...complete.assets,
+        { name: ForkRelease.legacyAssetName, browser_download_url: "https://example.test/binary" },
+        {
+          name: ForkRelease.checksumAsset(ForkRelease.legacyAssetName),
+          browser_download_url: "https://example.test/binary.sha256",
+        },
+      ],
+    }
+    expect(ForkRelease.candidates([both])).toEqual([both])
+    expect(ForkRelease.legacyAssetName).toBe("opencode-linux-x64")
+    expect(ForkRelease.assetCandidates("linux", "x64")[0]).toBe(tarball)
+  })
+
   test("points the release source at the fixture channel", () => {
     const variable = ForkRelease.sourceVariable
     const previous = process.env[variable]

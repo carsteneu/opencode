@@ -101,12 +101,12 @@ describe.skipIf(ref === undefined)(`the shared channel against the frozen 1.x li
     expect(fence.test("1.18.34-patched.220")).toBe(true)
   })
 
-  test("1.x selects the raw name, which new releases no longer publish", () => {
-    // The executable alone is past the 2.x updater's 256 MiB download cap, so the asset is a
-    // gzipped tar now. 1.x has no such cap and selects by the raw name, so a 1.x install can
-    // still reach every release that carries it and none that does not: it stays on the last
-    // raw release instead of failing. Reintroducing the raw asset would restore that path and
-    // cost its full size per release.
+  test("1.x selects the raw name, which new releases publish as the bridge stub", () => {
+    // The executable alone is past the 2.x updater's 256 MiB download cap, so the real binary
+    // ships as a gzipped tar. 1.x has no such cap and selects by the raw name, so a 1.x install
+    // reaches every release that carries it: since 2.5.1-patched.2 that is the bridge stub,
+    // which downloads the tar.gz pair and replaces itself on next launch - the shared-channel
+    // crossing into the newest prerelease, stub first.
     expect(ForkRelease.asset("linux", "x64")).toBe("opencode-linux-x64.tar.gz")
     expect(ForkRelease.assetCandidates("linux", "x64")).toContain(v1AssetName())
     expect(ForkRelease.assetCandidates("linux", "x64")[0]).not.toBe(v1AssetName())

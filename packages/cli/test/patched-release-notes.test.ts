@@ -70,6 +70,20 @@ The \`.sha256\` sidecar holds the SHA-256 digest and the asset name, so \`sha256
 Updates come from the fork channel \`${ForkRelease.repository}\`, channel \`${channel}\`. The regular update channel stays \`latest\`.`)
   })
 
+  test("explains the bridge stub when a release carries both pairs", () => {
+    const body = notes({
+      assets: [
+        { name: "opencode-linux-x64.tar.gz", size: 135819420 },
+        { name: "opencode-linux-x64.tar.gz.sha256", size: 97 },
+        { name: ForkRelease.legacyAssetName, size: 3120 },
+        { name: `${ForkRelease.legacyAssetName}.sha256`, size: 89 },
+      ],
+    })
+    expect(body).toContain("bridge stub, not the binary")
+    expect(body).toContain(ForkRelease.legacyAssetName)
+    expect(notes()).not.toContain("bridge stub")
+  })
+
   test("groups the commits by type, in the order the fork lists them", () => {
     const body = notes({
       commits: [
