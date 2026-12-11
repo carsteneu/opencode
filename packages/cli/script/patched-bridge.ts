@@ -15,17 +15,25 @@ import { ForkRelease } from "@opencode/util/installation/fork-release"
  *
  * Asset names come from `ForkRelease`, never from literals here, so the stub cannot
  * drift from the release contract. `OPENCODE_BRIDGE_BASE` overrides the baked-in
- * download base at runtime, which is how the tests point it at a loopback server.
+ * download base at runtime, which is how the tests point it at a loopback server;
+ * the stub accepts only an https base or a loopback http one, mirroring
+ * `ForkRelease.url`, so the override cannot silently downgrade the download to a
+ * plaintext origin whose checksum sidecar it would then have to trust. When the
+ * caller supplies the tarball's SHA-256, the digest is baked in and verified
+ * independently of the sidecar the download base serves.
  */
-export function bridgeStub(version: string, baseUrl?: string) {
+export function bridgeStub(version: string, baseUrl?: string, tarballDigest?: string) {
   const parsed = ForkRelease.version(version)
   if (!parsed) throw new Error(`Not a fork release version: ${version}`)
   const base = (baseUrl ?? `https://github.com/${ForkRelease.repository}/releases/download/${parsed}`).replace(
     /\/+$/,
     "",
   )
-  if (/[\r\n]/.test(base)) throw new Error(`Not a usable bridge download base: ${base}`)
-  const tarball = ForkRelease.asset()!
+  if (!ForkRelease.url(base)) throw new Error(`Not a usable bridge download base: ${base}`)
+  if (tarballDigest !== undefined && !/^[a-fA-F0-9]{64}$/.test(tarballDigest))
+    throw new Error(`Not a SHA-256 digest: ${tarballDigest}`)
+  const tarball = ForkRelease.asset("linux", "x64")
+  if (!tarball) throw new Error("The bridge stub is generated for Linux x64 only")
   const quote = (value: string) => `'${value.replace(/'/g, `'\\''`)}'`
   return `#!/bin/sh
 # OpenCode ${parsed} bridge stub, published under the legacy raw asset name.
@@ -43,6 +51,7 @@ BASE=${quote(base)}
 ASSET=${quote(tarball)}
 CHECKSUM_ASSET=${quote(ForkRelease.checksumAsset(tarball))}
 MEMBER=${quote(ForkRelease.archiveMember(tarball))}
+EXPECTED_SHA256=${quote(tarballDigest?.toLowerCase() ?? "")}
 
 case "\${1:-}" in
   --version|-v|version)
@@ -72,32 +81,48 @@ case $SELF in
 esac
 DIRECTORY=$(dirname -- "$SELF")
 
-WORK=$(mktemp -d) || fail "could not create a temporary directory"
+WORK=$(mktemp -d "$DIRECTORY/.opencode.bridge-work.XXXXXX") || fail "could not create a workspace beside this stub"
 REPLACEMENT=""
 trap 'rm -rf "$WORK"; if [ -n "$REPLACEMENT" ]; then rm -f "$REPLACEMENT"; fi' EXIT
 trap 'exit 1' INT TERM
 
 BASE_URL=\${OPENCODE_BRIDGE_BASE:-$BASE}
 while [ "$BASE_URL" != "\${BASE_URL%/}" ]; do BASE_URL=\${BASE_URL%/}; done
+case $BASE_URL in
+  *://*@*) fail "the bridge download base must not carry credentials" ;;
+esac
+case $BASE_URL in
+  https://*|http://127.0.0.1:*|http://127.0.0.1/*|http://localhost:*|http://localhost/*|http://[::1]:*|http://[::1]/*) ;;
+  *) fail "the bridge download base must be an https URL or a loopback http URL" ;;
+esac
 
-curl -fsSL -o "$WORK/$ASSET" "$BASE_URL/$ASSET" || fail "download of $ASSET for $VERSION failed; this stub stays in place and the next start retries"
-curl -fsSL -o "$WORK/$CHECKSUM_ASSET" "$BASE_URL/$CHECKSUM_ASSET" || fail "download of $CHECKSUM_ASSET for $VERSION failed; this stub stays in place and the next start retries"
+download() {
+  case $BASE_URL in
+    https://*) curl -fsSL --proto-redir '=https' --max-redirs 5 --max-filesize 268435456 --max-time 300 --connect-timeout 10 -o "$2" -- "$1" ;;
+    *) curl -fsSL --max-redirs 5 --max-filesize 268435456 --max-time 300 --connect-timeout 10 -o "$2" -- "$1" ;;
+  esac
+}
 
-EXPECTED=$(cut -d ' ' -f 1 "$WORK/$CHECKSUM_ASSET" | tr '[:upper:]' '[:lower:]')
+download "$BASE_URL/$ASSET" "$WORK/$ASSET" || fail "download of $ASSET for $VERSION failed; this stub stays in place and the next start retries"
+if [ -z "$EXPECTED_SHA256" ]; then
+  download "$BASE_URL/$CHECKSUM_ASSET" "$WORK/$CHECKSUM_ASSET" || fail "download of $CHECKSUM_ASSET for $VERSION failed; this stub stays in place and the next start retries"
+  EXPECTED=$(cut -d ' ' -f 1 "$WORK/$CHECKSUM_ASSET" | tr '[:upper:]' '[:lower:]')
+else
+  EXPECTED=$EXPECTED_SHA256
+fi
 ACTUAL=$(sha256sum "$WORK/$ASSET" | cut -d ' ' -f 1)
 [ -n "$EXPECTED" ] && [ "$EXPECTED" = "$ACTUAL" ] || fail "checksum mismatch for $ASSET; this stub stays in place and the next start retries"
 
 mkdir "$WORK/extract" || fail "could not create the extraction directory"
-tar xzf "$WORK/$ASSET" -C "$WORK/extract" || fail "extracting $ASSET for $VERSION failed; this stub stays in place and the next start retries"
+tar xzf "$WORK/$ASSET" -C "$WORK/extract" "$MEMBER" || fail "extracting $ASSET for $VERSION failed; this stub stays in place and the next start retries"
 EXTRACTED="$WORK/extract/$MEMBER"
-[ -f "$EXTRACTED" ] || fail "$ASSET does not carry $MEMBER; this stub stays in place and the next start retries"
+[ -f "$EXTRACTED" ] && [ ! -L "$EXTRACTED" ] || fail "$ASSET does not carry $MEMBER as a regular file; this stub stays in place and the next start retries"
 chmod 755 "$EXTRACTED" || fail "could not make the extracted binary executable"
 
 REPORTED=$("$EXTRACTED" --version 2>/dev/null) || fail "the downloaded binary for $VERSION failed its version probe; this stub stays in place and the next start retries"
 [ "$REPORTED" = "$VERSION" ] || fail "the downloaded binary reported $REPORTED instead of $VERSION; this stub stays in place and the next start retries"
 
-REPLACEMENT="$DIRECTORY/.opencode.bridge.$$"
-rm -f "$REPLACEMENT"
+REPLACEMENT=$(mktemp "$DIRECTORY/.opencode.bridge.XXXXXX") || fail "could not create the staging file beside this stub"
 cp "$EXTRACTED" "$REPLACEMENT" || fail "could not stage the real binary beside this stub"
 chmod 755 "$REPLACEMENT" || fail "could not make the staged binary executable"
 mv -f "$REPLACEMENT" "$SELF" || fail "could not replace this stub with the real binary"

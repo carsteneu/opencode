@@ -155,7 +155,8 @@ while (true) {
   if (chunk.done) break
   hash.update(chunk.value)
 }
-await Bun.write(checksum, ForkRelease.checksumFile(hash.digest("hex"), asset))
+const tarballDigest = hash.digest("hex")
+await Bun.write(checksum, ForkRelease.checksumFile(tarballDigest, asset))
 
 // The bridge stub rides under the legacy raw name so an updater older than 2.4.5-patched.2
 // can install it (the real binary is past its download cap) and bootstrap the tar.gz pair
@@ -165,7 +166,7 @@ const bridgeDirectory = path.join(output, "bridge")
 await mkdir(bridgeDirectory, { recursive: true })
 const bridge = path.join(bridgeDirectory, bridgeAsset)
 const bridgeChecksum = path.join(bridgeDirectory, bridgeChecksumAsset)
-const stub = bridgeStub(version)
+const stub = bridgeStub(version, undefined, tarballDigest)
 await Bun.write(bridge, stub)
 await chmod(bridge, 0o755)
 await Bun.write(
@@ -330,9 +331,16 @@ const remoteBridgeChecksum = await run(
 if (remoteBridgeChecksum !== (await Bun.file(bridgeChecksum).text())) {
   throw new Error("Uploaded bridge checksum asset does not match locally")
 }
+const remoteBridge = await run(
+  ["gh", "release", "download", version, "--repo", ForkRelease.repository, "--pattern", bridgeAsset, "--output", "-"],
+  root,
+)
+const remoteBridgeDigest = new Bun.CryptoHasher("sha256").update(remoteBridge).digest("hex")
+const bridgeDigest = new Bun.CryptoHasher("sha256").update(stub).digest("hex")
+if (remoteBridgeDigest !== bridgeDigest) throw new Error("Uploaded bridge asset does not match locally")
 console.log(
   `Verified draft: ${asset} (${binarySize} bytes) and ${checksumAsset} (${checksumSize} bytes), ` +
-    `${bridgeAsset} (${bridgeSize} bytes) and ${bridgeChecksumAsset} (${bridgeChecksumSize} bytes), checksum round-trips identical`,
+    `${bridgeAsset} (${bridgeSize} bytes) and ${bridgeChecksumAsset} (${bridgeChecksumSize} bytes), checksum round-trips and bridge asset identical`,
 )
 if (plan.action === "resume") {
   // The plan resumes only a draft that belongs to this release, so refreshing its body writes
