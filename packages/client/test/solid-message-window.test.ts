@@ -10,7 +10,7 @@ const sessionID = "ses_window"
 const row = (id: string, created: number): SessionMessageInfo => ({ id, type: "user", text: id, time: { created } })
 
 function fixture(
-  load: (cursor: string | undefined) => { data: SessionMessageInfo[]; next?: string },
+  load: (cursor: string | undefined, limit: number) => { data: SessionMessageInfo[]; next?: string },
   options: { block?: (cursor: string) => Promise<void> } = {},
 ) {
   const cursors: (string | null)[] = []
@@ -23,7 +23,7 @@ function fixture(
       const cursor = url.searchParams.get("cursor") ?? undefined
       cursors.push(url.searchParams.get("cursor"))
       if (cursor !== undefined && options.block) await options.block(cursor)
-      const page = load(cursor)
+      const page = load(cursor, Number(url.searchParams.get("limit") ?? 20))
       return Response.json({ data: page.data, cursor: page.next ? { next: page.next } : {} })
     },
   })
@@ -85,7 +85,7 @@ test("bounds the transcript rows retained for a session", () => {
   }
 })
 
-test("retires the history cursor along with the rows it drops", async () => {
+test("retires the history cursor along with the rows it drops, but stays pageable", async () => {
   const setup = fixture(newestPage)
   try {
     await setup.data.session.message.sync(sessionID)
@@ -94,7 +94,9 @@ test("retires the history cursor along with the rows it drops", async () => {
     setup.stream(120)
 
     expect(setup.data.session.message.list(sessionID)).toHaveLength(100)
-    expect(setup.data.session.message.more(sessionID)).toBe(false)
+    // The cursor is gone with the dropped rows, but the session is marked trimmed, so paging
+    // again restores a frontier instead of dead-ending at the oldest retained row.
+    expect(setup.data.session.message.more(sessionID)).toBe(true)
   } finally {
     setup.dispose()
   }
@@ -195,6 +197,59 @@ test("does not splice in a page a re-read replaced", async () => {
 
     expect(setup.data.session.message.list(sessionID).map((message) => message.id)).toEqual(["msg_new_2"])
     expect(setup.data.session.message.loading(sessionID)).toBe(false)
+  } finally {
+    setup.dispose()
+  }
+})
+
+test("pages from a trimmed window back to the first message", async () => {
+  const all = [
+    row("msg_old_0", -2),
+    row("msg_old_1", -1),
+    row("msg_new_0", 1),
+    row("msg_new_1", 2),
+    row("msg_new_2", 3),
+    ...Array.from({ length: 120 }, (_, index) => row(`msg_syn_${index}`, 100 + index)),
+  ]
+  const setup = fixture((cursor, limit) => {
+    const end = cursor === undefined ? all.length : Number(cursor)
+    const start = Math.max(0, end - limit)
+    return { data: all.slice(start, end).toReversed(), next: start ? String(start) : undefined }
+  })
+  try {
+    await setup.data.session.message.sync(sessionID)
+    expect(setup.data.session.message.more(sessionID)).toBe(true)
+
+    setup.stream(120)
+
+    const trimmed = setup.data.session.message.list(sessionID)
+    expect(trimmed).toHaveLength(100)
+    expect(trimmed[0]?.id).toBe("msg_syn_20")
+    expect(setup.data.session.message.more(sessionID)).toBe(true)
+
+    await setup.data.session.message.loadMore(sessionID)
+
+    expect(setup.data.session.message.list(sessionID).map((message) => message.id)).toEqual(all.map((m) => m.id))
+    expect(setup.data.session.message.more(sessionID)).toBe(false)
+  } finally {
+    setup.dispose()
+  }
+})
+
+test("stops paging a trimmed window when the server holds nothing older", async () => {
+  const setup = fixture(() => ({ data: [] }))
+  try {
+    setup.stream(120)
+    expect(setup.data.session.message.list(sessionID)).toHaveLength(100)
+    expect(setup.data.session.message.more(sessionID)).toBe(true)
+
+    await setup.data.session.message.loadMore(sessionID)
+
+    const ids = setup.data.session.message.list(sessionID).map((message) => message.id)
+    expect(ids).toHaveLength(100)
+    expect(ids[0]).toBe("msg_syn_20")
+    expect(ids.at(-1)).toBe("msg_syn_119")
+    expect(setup.data.session.message.more(sessionID)).toBe(false)
   } finally {
     setup.dispose()
   }
