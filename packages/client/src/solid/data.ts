@@ -971,59 +971,87 @@ export function createData(config: CreateDataInput) {
   // Re-derive the history frontier of a trimmed session. Walk newest-first pages until the page
   // holding the oldest retained row, splice only that page's older segment in front of the
   // retained window, and adopt the page's next cursor. The segment ends exactly at the retained
-  // frontier, so it is contiguous by construction and no gap can be spliced across. The walk
-  // stops at the first page holding no retained row: the frontier is then gone from the server
-  // (or was never on it), and paging ends there. Caller holds the window open (historyPaging).
+  // frontier, so it is contiguous by construction and no gap can be spliced across. The walk is
+  // bounded: a page without the frontier must contribute retained rows not walked past before,
+  // and cursors must not repeat — a server that cycles either ends the walk, as does a page with
+  // no retained row at all (the frontier is then gone from the server, or was never on it, and
+  // paging ends there). When the retained window moved under the walk, retry once against the
+  // current frontier instead of discarding the marker. With `defer` the segment is returned
+  // unpublished for loadMore(all) to publish together with the pages behind it, once; the
+  // marker then stays until that publication, so an abort discards the segment and the session
+  // stays pageable. Caller holds the window open (historyPaging).
   async function restoreTrimmedHistory(
     sessionID: string,
-    options?: { signal?: AbortSignal; beforePublish?: () => void },
-  ): Promise<{ cursor: string | undefined; grew: boolean } | undefined> {
+    options?: { signal?: AbortSignal; beforePublish?: () => void; defer?: boolean },
+  ): Promise<{ cursor: string | undefined; grew: boolean; segment?: SessionMessageInfo[] } | undefined> {
     const signal = options?.signal
-    const frontier = store.session.message[sessionID]?.[0]
-    if (!frontier) {
-      historyTrimmed.delete(sessionID)
-      return undefined
-    }
-    let cursor: string | undefined
-    do {
-      const response = await api().message.list(
-        cursor ? { sessionID, limit: 200, cursor } : { sessionID, limit: 200, order: "desc" },
-        { signal },
-      )
-      if (signal?.aborted) return undefined
-      const page = response.data.map(stored).toReversed()
-      const at = page.findIndex((message) => message.id === frontier.id)
-      if (at < 0) {
-        const retained = new Set((store.session.message[sessionID] ?? []).map((message) => message.id))
-        if (!page.some((message) => retained.has(message.id))) {
-          historyTrimmed.delete(sessionID)
-          return undefined
-        }
-        cursor = response.cursor.next ?? undefined
-        continue
-      }
-      const next = response.cursor.next ?? undefined
-      // A re-read can have replaced the rows while the page was in flight: only splice while the
-      // retained frontier is the one the page was walked to, and no other cursor has taken over.
-      const existing = store.session.message[sessionID] ?? []
-      if (!historyTrimmed.has(sessionID) || existing[0]?.id !== frontier.id) {
-        return { cursor: store.session.messageCursor[sessionID], grew: false }
-      }
-      if (store.session.messageCursor[sessionID] !== undefined) {
-        return { cursor: store.session.messageCursor[sessionID], grew: false }
-      }
-      const ids = new Set(existing.map((message) => message.id))
-      const messages = [...page.slice(0, at).filter((message) => !ids.has(message.id)), ...existing]
-      batch(() => {
-        options?.beforePublish?.()
-        if (messages.length > existing.length) historyLoaded.add(sessionID)
+    for (let attempt = 0; attempt < 2; attempt++) {
+      const frontier = store.session.message[sessionID]?.[0]
+      if (!frontier) {
         historyTrimmed.delete(sessionID)
-        messageIndex.set(sessionID, new Map(messages.map((message, position) => [message.id, position])))
-        setStore("session", "message", sessionID, reconcile(messages))
-        setStore("session", "messageCursor", sessionID, next)
-      })
-      return { cursor: next, grew: messages.length > existing.length }
-    } while (cursor)
+        return undefined
+      }
+      const seen = new Set<string>()
+      const walked = new Set<string>()
+      let cursor: string | undefined
+      do {
+        if (cursor) {
+          if (seen.has(cursor)) break
+          seen.add(cursor)
+        }
+        const response = await api().message.list(
+          cursor ? { sessionID, limit: 200, cursor } : { sessionID, limit: 200, order: "desc" },
+          { signal },
+        )
+        if (signal?.aborted) return undefined
+        const page = response.data.map(stored).toReversed()
+        const at = page.findIndex((message) => message.id === frontier.id)
+        if (at < 0) {
+          const retained = new Set((store.session.message[sessionID] ?? []).map((message) => message.id))
+          const fresh = page.filter((message) => retained.has(message.id) && !walked.has(message.id))
+          if (fresh.length === 0) break
+          fresh.forEach((message) => walked.add(message.id))
+          cursor = response.cursor.next ?? undefined
+          continue
+        }
+        const next = response.cursor.next ?? undefined
+        // A re-read can have replaced the rows while the page was in flight: only splice while the
+        // retained frontier is the one the page was walked to, and no other cursor has taken over.
+        const existing = store.session.message[sessionID] ?? []
+        if (!historyTrimmed.has(sessionID) || existing[0]?.id !== frontier.id) {
+          return { cursor: store.session.messageCursor[sessionID], grew: false }
+        }
+        if (store.session.messageCursor[sessionID] !== undefined) {
+          return { cursor: store.session.messageCursor[sessionID], grew: false }
+        }
+        const ids = new Set(existing.map((message) => message.id))
+        const segment = page.slice(0, at).filter((message) => !ids.has(message.id))
+        if (options?.defer) return { cursor: next, grew: segment.length > 0, segment }
+        const messages = [...segment, ...existing]
+        const grew = messages.length > existing.length
+        if (!grew) {
+          historyTrimmed.delete(sessionID)
+          setStore("session", "messageCursor", sessionID, next)
+          return { cursor: next, grew }
+        }
+        batch(() => {
+          options?.beforePublish?.()
+          historyLoaded.add(sessionID)
+          historyTrimmed.delete(sessionID)
+          messageIndex.set(sessionID, new Map(messages.map((message, position) => [message.id, position])))
+          setStore("session", "message", sessionID, reconcile(messages))
+          setStore("session", "messageCursor", sessionID, next)
+        })
+        return { cursor: next, grew }
+      } while (cursor)
+      const current = store.session.message[sessionID]?.[0]
+      const diverged =
+        historyTrimmed.has(sessionID) &&
+        store.session.messageCursor[sessionID] === undefined &&
+        current !== undefined &&
+        current.id !== frontier.id
+      if (!diverged) break
+    }
     historyTrimmed.delete(sessionID)
     return undefined
   }
@@ -2500,16 +2528,28 @@ export function createData(config: CreateDataInput) {
             // continue with the page behind it (or stop here when the restore already spliced
             // a segment in — one publication per call, like one page per call).
             let paging = store.session.messageCursor[sessionID]
+            let segment: SessionMessageInfo[] = []
+            let deferred = false
             if (!paging) {
-              const restored = await restoreTrimmedHistory(sessionID, options)
+              const restored = await restoreTrimmedHistory(sessionID, {
+                signal,
+                beforePublish: options?.beforePublish,
+                // An all-the-way jump publishes once: the restored segment rides along
+                // with the pages behind it instead of publishing on its own first.
+                defer: options?.all,
+              })
               if (!restored || signal?.aborted) return
               paging = restored.cursor
-              if (!paging) return restored.grew
+              segment = restored.segment ?? []
+              deferred = restored.segment !== undefined
+              if (!paging && segment.length === 0) return restored.grew
               if (restored.grew && !options?.all) return true
             }
-            const fetched: SessionMessageInfo[] = []
+            const fetched: SessionMessageInfo[] = [...segment].reverse()
+            const seen = new Set(paging ? [paging] : [])
             let next: string | undefined = paging
             do {
+              if (!next) break
               const response = await api().message.list(
                 {
                   sessionID,
@@ -2522,12 +2562,20 @@ export function createData(config: CreateDataInput) {
               fetched.push(...response.data.map(stored))
               next = response.cursor.next ?? undefined
               if (!options?.all) break
+              if (next) {
+                // A cycling cursor ends the walk with what was fetched contiguously.
+                if (seen.has(next)) {
+                  next = undefined
+                  break
+                }
+                seen.add(next)
+              }
             } while (next)
             // A re-read while the page was in flight replaced the rows and re-minted the frontier
             // it was sliced from, so the page starts below rows the store no longer holds. Splicing
             // it in would leave those rows as a gap, and the re-minted cursor would carry the gap
             // forward. A trim cannot be the cause: the window is held open while paging.
-            if (store.session.messageCursor[sessionID] !== paging) return
+            if (store.session.messageCursor[sessionID] !== (deferred ? undefined : paging)) return
             // A jump through history publishes once, not once per page of offscreen messages.
             const existing = store.session.message[sessionID] ?? []
             const ids = new Set(existing.map((item) => item.id))
@@ -2535,6 +2583,8 @@ export function createData(config: CreateDataInput) {
             batch(() => {
               options?.beforePublish?.()
               if (messages.length > existing.length) historyLoaded.add(sessionID)
+              // The published cursor is authoritative now, marker or not.
+              historyTrimmed.delete(sessionID)
               messageIndex.set(sessionID, new Map(messages.map((item, position) => [item.id, position])))
               setStore("session", "message", sessionID, reconcile(messages))
               setStore("session", "messageCursor", sessionID, next)

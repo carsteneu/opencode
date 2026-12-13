@@ -255,6 +255,227 @@ test("stops paging a trimmed window when the server holds nothing older", async 
   }
 })
 
+test("walks several newest-first pages to a trimmed frontier", async () => {
+  const all = [
+    row("msg_old_0", -2),
+    row("msg_old_1", -1),
+    row("msg_new_0", 1),
+    row("msg_new_1", 2),
+    row("msg_new_2", 3),
+    ...Array.from({ length: 270 }, (_, index) => row(`msg_syn_${index}`, 100 + index)),
+  ]
+  const setup = fixture((cursor, limit) => {
+    const end = cursor === undefined ? all.length : Number(cursor)
+    const start = Math.max(0, end - limit)
+    return { data: all.slice(start, end).toReversed(), next: start ? String(start) : undefined }
+  })
+  try {
+    await setup.data.session.message.sync(sessionID)
+    setup.stream(120)
+    // The server holds 150 messages the client never saw, so the trimmed frontier
+    // (msg_syn_20) sits beyond the first 200-row page of a fresh newest-first read.
+    expect(setup.data.session.message.list(sessionID)[0]?.id).toBe("msg_syn_20")
+
+    await setup.data.session.message.loadMore(sessionID)
+
+    expect(setup.data.session.message.list(sessionID).map((message) => message.id)).toEqual(
+      all.slice(0, 125).map((m) => m.id),
+    )
+    expect(setup.data.session.message.more(sessionID)).toBe(false)
+  } finally {
+    setup.dispose()
+  }
+})
+
+test("publishes once when a trimmed session pages all the way to the start", async () => {
+  const all = [
+    ...Array.from({ length: 200 }, (_, index) => row(`msg_old_${index}`, index - 200)),
+    ...Array.from({ length: 270 }, (_, index) => row(`msg_syn_${index}`, 100 + index)),
+  ]
+  const setup = fixture((cursor, limit) => {
+    const end = cursor === undefined ? all.length : Number(cursor)
+    const start = Math.max(0, end - limit)
+    return { data: all.slice(start, end).toReversed(), next: start ? String(start) : undefined }
+  })
+  try {
+    await setup.data.session.message.sync(sessionID)
+    setup.stream(120)
+    expect(setup.data.session.message.list(sessionID)[0]?.id).toBe("msg_syn_20")
+
+    let publishes = 0
+    await setup.data.session.message.loadMore(sessionID, {
+      all: true,
+      beforePublish: () => publishes++,
+    })
+
+    expect(publishes).toBe(1)
+    expect(setup.data.session.message.list(sessionID).map((message) => message.id)).toEqual(
+      all.slice(0, 320).map((m) => m.id),
+    )
+    expect(setup.data.session.message.more(sessionID)).toBe(false)
+  } finally {
+    setup.dispose()
+  }
+})
+
+test("continues into paging when the trimmed frontier starts its page", async () => {
+  const all = [
+    row("msg_old_0", -2),
+    row("msg_old_1", -1),
+    row("msg_new_0", 1),
+    row("msg_new_1", 2),
+    row("msg_new_2", 3),
+    ...Array.from({ length: 220 }, (_, index) => row(`msg_syn_${index}`, 100 + index)),
+  ]
+  const setup = fixture((cursor, limit) => {
+    const end = cursor === undefined ? all.length : Number(cursor)
+    const start = Math.max(0, end - limit)
+    return { data: all.slice(start, end).toReversed(), next: start ? String(start) : undefined }
+  })
+  try {
+    await setup.data.session.message.sync(sessionID)
+    setup.stream(120)
+    expect(setup.data.session.message.list(sessionID)[0]?.id).toBe("msg_syn_20")
+
+    let publishes = 0
+    await setup.data.session.message.loadMore(sessionID, { beforePublish: () => publishes++ })
+
+    // The frontier is the oldest row of its 200-row page, so the restore splices nothing
+    // and the same call fetches the page behind it — with exactly one publication.
+    expect(publishes).toBe(1)
+    const ids = setup.data.session.message.list(sessionID).map((message) => message.id)
+    expect(ids[0]).toBe("msg_syn_0")
+    expect(ids).toHaveLength(120)
+    expect(setup.data.session.message.more(sessionID)).toBe(true)
+  } finally {
+    setup.dispose()
+  }
+})
+
+test("bounds the restore walk when the server cycles its cursor", async () => {
+  const retained = Array.from({ length: 99 }, (_, index) => row(`msg_syn_${index + 21}`, 121 + index))
+  const all = Array.from({ length: 120 }, (_, index) => row(`msg_syn_${index}`, 100 + index))
+  let primed = false
+  const setup = fixture((cursor) => {
+    if (cursor === undefined && !primed) {
+      return { data: all.slice(100).toReversed(), next: "100" }
+    }
+    // Every later page repeats retained rows without the frontier and hands back one cursor.
+    return { data: retained.toReversed(), next: "cycle" }
+  })
+  try {
+    await setup.data.session.message.sync(sessionID)
+    primed = true
+    setup.stream(120)
+    expect(setup.data.session.message.list(sessionID)[0]?.id).toBe("msg_syn_20")
+
+    await setup.data.session.message.loadMore(sessionID)
+
+    const ids = setup.data.session.message.list(sessionID).map((message) => message.id)
+    expect(ids).toHaveLength(100)
+    expect(ids[0]).toBe("msg_syn_20")
+    expect(ids.at(-1)).toBe("msg_syn_119")
+    expect(setup.data.session.message.more(sessionID)).toBe(false)
+  } finally {
+    setup.dispose()
+  }
+})
+
+test("keeps a trimmed session pageable after an aborted restore walk", async () => {
+  const all = [
+    row("msg_old_0", -2),
+    row("msg_old_1", -1),
+    row("msg_new_0", 1),
+    row("msg_new_1", 2),
+    row("msg_new_2", 3),
+    ...Array.from({ length: 270 }, (_, index) => row(`msg_syn_${index}`, 100 + index)),
+  ]
+  let release!: () => void
+  const gate = new Promise<void>((resolve) => (release = resolve))
+  const entered = Promise.withResolvers<void>()
+  const setup = fixture(
+    (cursor, limit) => {
+      const end = cursor === undefined ? all.length : Number(cursor)
+      const start = Math.max(0, end - limit)
+      return { data: all.slice(start, end).toReversed(), next: start ? String(start) : undefined }
+    },
+    {
+      block: async () => {
+        entered.resolve()
+        await gate
+      },
+    },
+  )
+  try {
+    await setup.data.session.message.sync(sessionID)
+    setup.stream(120)
+
+    const controller = new AbortController()
+    const loading = setup.data.session.message.loadMore(sessionID, { signal: controller.signal })
+    await entered.promise
+    controller.abort()
+    release()
+    await loading
+
+    expect(setup.data.session.message.more(sessionID)).toBe(true)
+    expect(setup.data.session.message.list(sessionID)[0]?.id).toBe("msg_syn_20")
+
+    await setup.data.session.message.loadMore(sessionID, { all: true })
+    expect(setup.data.session.message.list(sessionID).map((message) => message.id)).toEqual(
+      all.slice(0, 125).map((m) => m.id),
+    )
+  } finally {
+    setup.dispose()
+  }
+})
+
+test("does not splice a restored segment a re-read replaced", async () => {
+  const all = [
+    row("msg_old_0", -2),
+    row("msg_old_1", -1),
+    row("msg_new_0", 1),
+    row("msg_new_1", 2),
+    row("msg_new_2", 3),
+    ...Array.from({ length: 270 }, (_, index) => row(`msg_syn_${index}`, 100 + index)),
+  ]
+  let release!: () => void
+  const gate = new Promise<void>((resolve) => (release = resolve))
+  const entered = Promise.withResolvers<void>()
+  const setup = fixture(
+    (cursor, limit) => {
+      const end = cursor === undefined ? all.length : Number(cursor)
+      const start = Math.max(0, end - limit)
+      return { data: all.slice(start, end).toReversed(), next: start ? String(start) : undefined }
+    },
+    {
+      block: async () => {
+        entered.resolve()
+        await gate
+      },
+    },
+  )
+  try {
+    await setup.data.session.message.sync(sessionID)
+    setup.stream(120)
+    const loading = setup.data.session.message.loadMore(sessionID)
+    await entered.promise
+
+    // The re-read replaces the rows and mints a cursor of its own while the restore
+    // walk is in flight: the segment it walked to belongs to the replaced window.
+    setup.data.session.evict(sessionID)
+    await setup.data.session.message.sync(sessionID)
+    release()
+    await loading
+
+    const ids = setup.data.session.message.list(sessionID).map((message) => message.id)
+    expect(ids[0]).toBe("msg_syn_230")
+    expect(ids).toHaveLength(40)
+    expect(ids.at(-1)).toBe("msg_syn_269")
+  } finally {
+    setup.dispose()
+  }
+})
+
 test("restores the window after a session is evicted", async () => {
   const setup = fixture(newestPage)
   try {
