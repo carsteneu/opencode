@@ -26,10 +26,7 @@ const compaction = (name: string, status = "completed") => ({
 const open = (messages: object[], verbosity: "medium" | "high") =>
   createAppFixture({
     width: 80,
-    // The fork prompt renders its location label in a row above the footer, so the transcript
-    // viewport is one row shorter than upstream's at the same terminal height. Height 31 here
-    // restores the geometry this test was written against (viewport 21, last compaction inside it).
-    height: 31,
+    height: 30,
     args: { sessionID: id },
     config: {
       animations: false,
