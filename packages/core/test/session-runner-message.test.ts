@@ -420,8 +420,9 @@ Earlier work
           ),
           { type: "media", media: Media.base64(Base64.make("aGVsbG8="), "image/png"), filename: "cat.png" },
           TextPart.make(
-            'File "data.xls" is saved, read-only, at "/data/blobs/def" (application/vnd.ms-excel). Read it with your file tools when you need its contents. To edit or move it, copy it to a path ending in .xls and make the copy writable.',
+            'The attached file "data.xls" is also saved, read-only, at "/data/blobs/def" (application/vnd.ms-excel). To edit or move it, copy it to a path ending in .xls and make the copy writable.',
           ),
+          { type: "media", media: Media.base64(Base64.make("aGVsbG8="), "application/vnd.ms-excel"), filename: "data.xls" },
         ],
       }),
     ])
