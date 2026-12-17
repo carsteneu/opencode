@@ -1,3 +1,7 @@
+// Kept after the upstream Electron->Rune rewrite deleted the rest of src/main: this file is the
+// fork's channel spec (local/dev/beta/prod plus the fork-only "special" channel). It has no TS
+// consumer today; the Rust desktop build and release scripts reference the same channel names.
+// Deleting it would lose the only in-tree record of the special channel.
 import path from "node:path"
 
 export type Channel = "local" | "dev" | "beta" | "prod" | "special"
