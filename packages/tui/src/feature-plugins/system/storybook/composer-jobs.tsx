@@ -80,6 +80,8 @@ function JobsStory(props: { context: Plugin.Context }) {
     job: { ...data.job, list: () => jobs() },
     session: {
       ...data.session,
+      // Story stub: the fixture never sends, it only resolves like an admitted prompt would.
+      enqueue: async () => "ses_fixture",
       message: { ...data.session.message, list: () => messages },
     },
   }
