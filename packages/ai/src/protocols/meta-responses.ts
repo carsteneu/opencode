@@ -207,9 +207,8 @@ const step = Effect.fnUntraced(function* (state: ParserState, input: OpenRespons
 
 export const protocol = Protocol.extend(OpenResponses.protocol, {
   id: ADAPTER,
-  from: fromRequest,
   lowersDocument: OpenResponses.lowersDocument,
-  body: { from: fromRequest },
+  from: fromRequest,
   stream: {
     event: OpenResponses.protocol.stream.event,
     initial: (request): ParserState => ({ ...OpenResponses.initial(request, adapter), completedItems: new Set() }),

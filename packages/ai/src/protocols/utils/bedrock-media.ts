@@ -109,7 +109,7 @@ const DOCUMENT_FORMATS = new Map<string, DocumentFormat>([
 ])
 
 /** Bedrock carries inline `source.bytes` for these document formats, so this is the capability the core gate reads. */
-export const lowersDocument = (mediaType: string) => mediaType.toLowerCase() in DOCUMENT_FORMATS
+export const lowersDocument = (mediaType: string) => DOCUMENT_FORMATS.has(mediaType.toLowerCase())
 
 const documentBlock = (name: string, format: DocumentFormat, bytes: string): DocumentBlock => ({
   document: {

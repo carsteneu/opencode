@@ -108,6 +108,7 @@ const decodeOptions = Schema.decodeUnknownSync(Options)
 
 const protocol = Protocol.extend(OpenAIChat.protocol, {
   id: "openrouter-chat",
+  lowersDocument: OpenAIChat.lowersDocument,
   // `promptCacheKey` is never sent; OpenRouter takes `prompt_cache_key` from the request's affinity.
   nativeKeys: [...Object.keys(Options.fields), "promptCacheKey"],
   from: (request) =>
@@ -131,29 +132,6 @@ const protocol = Protocol.extend(OpenAIChat.protocol, {
         }
       },
     }).pipe(Effect.map((body) => bodyOptions(body, request.native, request.maxTokens))),
-  lowersDocument: OpenAIChat.lowersDocument,
-  body: {
-    from: (request) =>
-      OpenAIChat.fromRequest(request, {
-        cacheControl: cacheControl(),
-        assistant: (source, message) => {
-          if (message.role !== "assistant") return message
-          const reasoning = source.content
-            .filter((part) => part.type === "reasoning")
-            .map((part) => part.text)
-            .join("")
-          const reasoningDetails = Array.isArray(message.reasoning_details) ? message.reasoning_details : undefined
-          return {
-            ...message,
-            reasoning_content: undefined,
-            reasoning_text: undefined,
-            reasoning: reasoning && reasoningDetails && reasoningDetails.length > 0 ? reasoning : undefined,
-            reasoning_details: reasoningDetails,
-          }
-        },
-      }).pipe(Effect.map((body) => bodyOptions(body, request.native, request.maxTokens))),
-  },
-  stream: OpenAIChat.protocol.stream,
 })
 
 // OpenRouter forwards `reasoning.max_tokens` as the upstream thinking budget. Upstreams such as Anthropic and Alibaba

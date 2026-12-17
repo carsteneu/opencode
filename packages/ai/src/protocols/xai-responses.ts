@@ -87,12 +87,9 @@ const HOSTED_TOOLS = {
 
 export const protocol = Protocol.extend(OpenResponses.protocol, {
   id: ADAPTER,
+  lowersDocument: OpenResponses.lowersDocument,
   nativeKeys: [...Object.keys(Options.fields), "contextManagement"],
   from: fromRequest,
-  lowersDocument: OpenResponses.lowersDocument,
-  body: {
-    from: fromRequest,
-  },
   stream: ResponsesHostedTools.stream(adapter, HOSTED_TOOLS),
 })
 

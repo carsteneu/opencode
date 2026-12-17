@@ -55,24 +55,13 @@ export function gatewayProtocol<Body, Event, State>(
 
   return Protocol.extend(protocol, {
     id: input.id,
+    lowersDocument: protocol.lowersDocument,
     nativeKeys: input.nativeKeys,
     from: Effect.fnUntraced(function* (request: LLMRequest, base) {
       const prepared = yield* input.prepare(request)
       const body = yield* base(prepared.request)
       return { ...body, ...prepared.body }
     }),
-    body: {
-      from: Effect.fnUntraced(function* (request: LLMRequest) {
-        const prepared = yield* input.prepare(request)
-        const body = yield* protocol.body.from(prepared.request)
-        return { ...body, ...prepared.body }
-      }),
-    },
-    supportsEffortUpdates: protocol.supportsEffortUpdates,
-    toolUpdates: protocol.toolUpdates,
-    namespaces: protocol.namespaces,
-    sanitizer: protocol.sanitizer,
-    lowersDocument: protocol.lowersDocument,
     stream: {
       event: protocol.stream.event,
       initial,

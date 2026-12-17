@@ -58,11 +58,9 @@ export const capabilities = { tools: { strict: false } } satisfies Capabilities
 
 export const protocol = Protocol.extend(OpenAIChat.protocol, {
   id: "zai-chat",
+  lowersDocument: OpenAIChat.lowersDocument,
   nativeKeys: Object.keys(Options.fields),
   from: fromRequest,
-  lowersDocument: OpenAIChat.lowersDocument,
-  body: { from: fromRequest },
-  stream: OpenAIChat.protocol.stream,
 })
 
 /** Z.AI's Chat Completions dialect. */

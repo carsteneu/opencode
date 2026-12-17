@@ -20,6 +20,7 @@ export type NativeOptions = typeof Options.Encoded &
 
 const protocol = Protocol.extend(OpenAIChat.protocol, {
   id: "groq-chat",
+  lowersDocument: OpenAIChat.lowersDocument,
   nativeKeys: Object.keys(Options.fields),
   from: Effect.fn("Groq.fromRequest")(function* (request: LLMRequest, base) {
     const options = yield* ProviderShared.validateWith(Schema.decodeUnknownEffect(Options))(request.native ?? {})
@@ -31,20 +32,6 @@ const protocol = Protocol.extend(OpenAIChat.protocol, {
       user: options.user,
     }
   }),
-  lowersDocument: OpenAIChat.lowersDocument,
-  body: {
-    from: Effect.fn("Groq.fromRequest")(function* (request: LLMRequest) {
-      const options = yield* ProviderShared.validateWith(Schema.decodeUnknownEffect(Options))(request.native ?? {})
-      const gptOSS = request.model.id.startsWith("openai/gpt-oss-")
-      return {
-        ...(yield* OpenAIChat.fromRequest(request)),
-        reasoning_format: gptOSS ? undefined : ("parsed" as const),
-        include_reasoning: gptOSS ? options.includeReasoning : undefined,
-        user: options.user,
-      }
-    }),
-  },
-  stream: OpenAIChat.protocol.stream,
 })
 
 const api = { ...OpenAIChat.api, protocol }.with<NativeOptions>({

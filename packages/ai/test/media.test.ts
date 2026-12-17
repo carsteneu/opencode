@@ -4,6 +4,7 @@ import { Effect, Ref, Schema, Stream } from "effect"
 import { FileSystem } from "effect"
 import { HttpClientRequest } from "effect/http"
 import { ai, AIError, Media, Message, ToolCallPart, MediaPart } from "../src/effect.js"
+import { MediaIO } from "../src/media-io.js"
 import { OpenAI } from "../src/providers/openai.js"
 import { compileRequest } from "../src/route/client.js"
 import { RequestExecutor } from "../src/route/executor.js"
@@ -386,21 +387,21 @@ describe("Media", () => {
   )
 
   it.effect("bounds image downloads while leaving other media unbounded", () => {
-    const limit = Media.MAX_IMAGE_DOWNLOAD_BYTES
+    const limit = MediaIO.MAX_IMAGE_DOWNLOAD_BYTES
     const oversized = new Uint8Array(limit + 1)
     return Effect.gen(function* () {
-      const error = yield* Media.url("https://cdn.example.test/huge.png", { mediaType: "image/png" })
-        .bytes()
-        .pipe(Effect.flip)
+      const error = yield* ai.bytes(Media.url("https://cdn.example.test/huge.png", { mediaType: "image/png" })).pipe(
+        Effect.flip,
+      )
       expect(error).toBeInstanceOf(AIError)
-      expect(error.reason._tag).toBe("InvalidProviderOutput")
+      expect(error.reason._tag).toBe("InvalidOutput")
       expect(error.message).toContain(`exceeds the ${limit} byte limit`)
       expect(error.reason.http?.url).toBe("https://cdn.example.test/huge.png")
 
-      const document = yield* Media.url("https://cdn.example.test/huge.pdf", { mediaType: "application/pdf" }).bytes()
+      const document = yield* ai.bytes(Media.url("https://cdn.example.test/huge.pdf", { mediaType: "application/pdf" }))
       expect(document.byteLength).toBe(limit + 1)
 
-      const image = yield* Media.url("https://cdn.example.test/small.png", { mediaType: "image/png" }).bytes()
+      const image = yield* ai.bytes(Media.url("https://cdn.example.test/small.png", { mediaType: "image/png" }))
       expect(image).toEqual(PNG)
     }).pipe(
       Effect.provide(
@@ -418,15 +419,15 @@ describe("Media", () => {
   })
 
   it.effect("caps a download whose response declares an image while the URL declares no media type", () => {
-    const limit = Media.MAX_IMAGE_DOWNLOAD_BYTES
+    const limit = MediaIO.MAX_IMAGE_DOWNLOAD_BYTES
     const oversized = new Uint8Array(limit + 1)
     return Effect.gen(function* () {
-      const error = yield* Media.url("https://cdn.example.test/undeclared-image").bytes().pipe(Effect.flip)
+      const error = yield* ai.bytes(Media.url("https://cdn.example.test/undeclared-image")).pipe(Effect.flip)
       expect(error).toBeInstanceOf(AIError)
-      expect(error.reason._tag).toBe("InvalidProviderOutput")
+      expect(error.reason._tag).toBe("InvalidOutput")
       expect(error.message).toContain(`exceeds the ${limit} byte limit`)
 
-      const undeclared = yield* Media.url("https://cdn.example.test/undeclared-blob").bytes()
+      const undeclared = yield* ai.bytes(Media.url("https://cdn.example.test/undeclared-blob"))
       expect(undeclared.byteLength).toBe(limit + 1)
     }).pipe(
       Effect.provide(
@@ -446,19 +447,18 @@ describe("Media", () => {
     )
   })
   it.effect("caps a streamed image download, so writing one to disk cannot fill it", () => {
-    const limit = Media.MAX_IMAGE_DOWNLOAD_BYTES
+    const limit = MediaIO.MAX_IMAGE_DOWNLOAD_BYTES
     const oversized = new Uint8Array(limit + 1)
     return Effect.gen(function* () {
-      const error = yield* Media.url("https://cdn.example.test/streamed.png", { mediaType: "image/png" })
-        .stream()
+      const error = yield* ai
+        .chunks(Media.url("https://cdn.example.test/streamed.png", { mediaType: "image/png" }))
         .pipe(Stream.runDrain, Effect.flip)
       expect(error).toBeInstanceOf(AIError)
-      expect(error.reason._tag).toBe("InvalidProviderOutput")
+      expect(error.reason._tag).toBe("InvalidOutput")
       expect(error.message).toContain(`exceeds the ${limit} byte limit`)
 
       // A non-image asset still streams unbounded: the cap is the image preview budget, not a general one.
-      const video = yield* Media.url("https://cdn.example.test/clip.mp4", { mediaType: "video/mp4" })
-        .stream()
+      const video = yield* ai.chunks(Media.url("https://cdn.example.test/clip.mp4", { mediaType: "video/mp4" }))
         .pipe(Stream.runCollect, Effect.map((chunks) => Array.from(chunks).reduce((sum, chunk) => sum + chunk.byteLength, 0)))
       expect(video).toBe(limit + 1)
     }).pipe(

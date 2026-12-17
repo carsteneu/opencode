@@ -6,7 +6,7 @@ import { HttpClientRequest } from "effect/http"
 import { Media } from "./media.js"
 import { stateOf, type AssetState } from "./media-state.js"
 import { RequestExecutor } from "./route/executor.js"
-import { AIError, InvalidProviderOutputError } from "./schema/errors.js"
+import { AIError } from "./schema/errors.js"
 import { fileMediaType } from "./utils/media-type.js"
 
 /**
@@ -53,7 +53,7 @@ export const bytes = (asset: Media.Asset): Effect.Effect<Uint8Array, AIError, Re
                     if (bytes > capped)
                       return Effect.fail(
                         new AIError({
-                          reason: new InvalidProviderOutputError({
+                          reason: new AIError.InvalidOutput({
                             message: `Media image from ${source.url} exceeds the ${capped} byte limit`,
                             http,
                           }),
@@ -110,7 +110,7 @@ export const chunks = (asset: Media.Asset): Stream.Stream<Uint8Array, AIError, R
             if (received <= MAX_IMAGE_DOWNLOAD_BYTES) return Effect.void
             return Effect.fail(
               new AIError({
-                reason: new InvalidProviderOutputError({
+                reason: new AIError.InvalidOutput({
                   message: `Media image from ${source.url} exceeds the ${MAX_IMAGE_DOWNLOAD_BYTES} byte limit`,
                   http,
                 }),

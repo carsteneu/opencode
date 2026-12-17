@@ -125,6 +125,7 @@ export const extend = <
   inner: Protocol<InnerBody, Frame, InnerEvent, InnerState>,
   patch: {
     readonly id?: ProtocolID
+    readonly lowersDocument?: (mediaType: string) => boolean
     readonly nativeKeys?: ReadonlyArray<string>
     readonly from?: (
       request: LLMRequest,
@@ -138,6 +139,7 @@ export const extend = <
   return make({
     ...inner,
     id: patch.id ?? inner.id,
+    ...(patch.lowersDocument !== undefined ? { lowersDocument: patch.lowersDocument } : {}),
     nativeKeys: patch.nativeKeys ? [...inner.nativeKeys, ...patch.nativeKeys] : inner.nativeKeys,
     body: { from },
     stream: (patch.stream ?? inner.stream) as ProtocolStream<Frame, Event, State>,

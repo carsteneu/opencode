@@ -489,7 +489,8 @@ const lowerMedia = Effect.fnUntraced(function* (part: MediaPart, options: Loweri
   }
   // File URLs are not supported, so a document must be inline.
   if (lowersDocument(part.media.mediaType)) {
-    const mime = part.media.mediaType.toLowerCase()    return {
+    const mime = part.media.mediaType.toLowerCase()
+    return {
       type: "file" as const,
       file: {
         filename: part.filename ?? (mime === "application/pdf" ? "document.pdf" : "document"),

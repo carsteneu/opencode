@@ -39,6 +39,7 @@ const tools = {
 
 export const protocol = Protocol.extend(OpenResponses.protocol, {
   id: adapter.id,
+  lowersDocument: OpenResponses.lowersDocument,
   nativeKeys: Object.keys(Options.fields),
   from: Effect.fn("AlibabaResponses.fromRequest")(function* (req) {
     const opts = yield* ProviderShared.validateWith(Schema.decodeUnknownEffect(Options))(req.native ?? {})
@@ -56,25 +57,6 @@ export const protocol = Protocol.extend(OpenResponses.protocol, {
           : choice,
     }
   }),
-  lowersDocument: OpenResponses.lowersDocument,
-  body: {
-    from: Effect.fn("AlibabaResponses.fromRequest")(function* (req) {
-      const opts = yield* ProviderShared.validateWith(Schema.decodeUnknownEffect(Options))(req.native ?? {})
-      const body = yield* OpenResponses.fromRequestWithAdapter(req, adapter)
-      const choice = body.tool_choice
-      return {
-        ...body,
-        enable_thinking: opts.enableThinking,
-        previous_response_id: opts.previousResponseId,
-        conversation: opts.conversation,
-        // Model Studio expresses named selection through allowed_tools.
-        tool_choice:
-          typeof choice === "object" && choice.type === "function"
-            ? { type: "allowed_tools" as const, mode: "required" as const, tools: [choice] }
-            : choice,
-      }
-    }),
-  },
   stream: ResponsesHostedTools.stream(adapter, tools, (state, event) => {
     if (event.type !== "response.output_item.done" || event.item?.type !== "web_extractor_call") return undefined
     return Schema.decodeUnknownEffect(WebExtractorItem)(event.item).pipe(
