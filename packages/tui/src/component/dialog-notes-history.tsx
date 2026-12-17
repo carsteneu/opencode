@@ -2,7 +2,7 @@
 import type { Plugin } from "@opencode/plugin/tui"
 import type { DialogSelectOption } from "@opencode/plugin/tui/context"
 import type { ScrollBoxRenderable } from "@opentui/core"
-import { useTerminalDimensions } from "@opentui/solid"
+import { useTerminalDimensions } from "../util/terminal-dimensions"
 import { createMemo } from "solid-js"
 import { useConfig } from "../config"
 import { useTheme } from "../context/theme"
