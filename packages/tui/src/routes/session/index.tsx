@@ -1107,14 +1107,6 @@ export function Session(props: {
   const closeFind = () => {
     findSeek = undefined
     const found = foundMessage()
-    // Find centering clamps against the Find-open viewport. When the prompt that replaces FindBar is
-    // taller (fork location row), closing Find shrinks the viewport and leaves the reader one row
-    // above the bottom that centering had pinned. Re-stick only in that case, so a reader Find
-    // merely centered mid-transcript is not yanked to the end.
-    const atFindBottom =
-      !!scroll &&
-      !scroll.isDestroyed &&
-      scroll.scrollTop >= scroll.scrollHeight - scroll.viewport.height
     batch(() => {
       setFoundMessage(undefined)
       // A summary that only Find held open stays open, so its match stays on screen.
@@ -1124,10 +1116,6 @@ export function Session(props: {
       setFindSelected(undefined)
       setFindShown(reconcile({}))
     })
-    if (atFindBottom)
-      afterLayout(() => {
-        if (scroll && !scroll.isDestroyed) scroll.scrollTo(scroll.scrollHeight)
-      })
   }
   // Find lives in the prompt's place, so a permission, form or composer that replaces the prompt closes it.
   createEffect(
