@@ -137,7 +137,8 @@ const attachmentContent = (
 ): Array<TextPart | MediaPart> => {
   if (file.mime === "text/plain") return [textAttachment(file)]
   if (file.mime === "application/x-directory") return [directoryAttachment(file)]
-  const saved = paths?.get(file)  if (isMediaAttachment(file)) {
+  const saved = paths?.get(file)
+  if (isMediaAttachment(file)) {
     const location = attachmentLocation(file)
     if (location !== undefined) return [TextPart.make(`Attached file: ${location}`), media(file)]
     if (saved !== undefined) return [storedFile(file, saved, true), media(file)]
