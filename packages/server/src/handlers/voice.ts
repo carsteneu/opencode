@@ -24,20 +24,19 @@ export const VoiceHandler = HttpApiBuilder.group(
         Effect.gen(function* () {
           const request = yield* HttpServerRequest.HttpServerRequest;
           const services = locations.get(requestRef(request, global.config));
+          yield* awaitPlugins.pipe(Effect.provide(services));
           return yield* Voice.Service.use(run).pipe(Effect.provide(services));
         }).pipe(locationErrors);
       return handlers
         .handle(
           "voice.models",
           Effect.fn("server.voice.models")(function* () {
-            yield* awaitPlugins;
             return { data: yield* withVoice((voice) => voice.models()) };
           }),
         )
         .handle(
           "voice.session",
           Effect.fn("server.voice.session")(function* (request) {
-            yield* awaitPlugins;
             const transport = yield* withVoice((voice) =>
               voice
                 .session(request.payload)
