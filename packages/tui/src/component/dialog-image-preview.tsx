@@ -1,6 +1,6 @@
-import { useTerminalDimensions } from "@opentui/solid"
 import path from "node:path"
 import { createMemo, createSignal, onCleanup } from "solid-js"
+import { useTerminalDimensions } from "../util/terminal-dimensions"
 import { Keymap } from "../context/keymap"
 import { useTuiPaths } from "../context/runtime"
 import { useTheme } from "../context/theme"

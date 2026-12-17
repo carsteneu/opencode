@@ -552,7 +552,8 @@ pub struct PluginGuiInput {
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, Default)]
 pub struct PluginGuiBundle {
-    pub code: String,
+    pub directory: String,
+    pub manifest: String,
     pub revision: String,
     pub options: IndexMap<String, serde_json::Value>,
 }
@@ -1358,6 +1359,8 @@ pub struct SessionMessageAssistantTime {
     pub completed: Option<f64>,
 }
 
+string_type!(CredentialID, "`Credential.ID`");
+
 /// `Session.Message.Native`
 pub type SessionMessageNative = IndexMap<String, serde_json::Value>;
 
@@ -1383,6 +1386,8 @@ pub struct SessionMessageAssistantReasoning {
 pub struct SessionMessageToolStateStreaming {
     pub status: tag::Streaming,
     pub input: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub received: Option<i64>,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, Default)]
@@ -1644,6 +1649,8 @@ pub struct SessionMessageAssistant {
     pub r#type: tag::Assistant,
     pub agent: AgentID,
     pub model: ModelRef,
+    #[serde(rename = "credentialID", default, skip_serializing_if = "Option::is_none")]
+    pub credential_id: Option<CredentialID>,
     pub content: Vec<SessionMessageAssistantContentItem>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub snapshot: Option<SessionMessageAssistantSnapshot>,
@@ -1693,6 +1700,8 @@ pub struct SessionMessageCompactionCompleted {
     pub reason: SessionMessageCompactionRunningReason,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub model: Option<ModelRef>,
+    #[serde(rename = "credentialID", default, skip_serializing_if = "Option::is_none")]
+    pub credential_id: Option<CredentialID>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub native: Option<SessionMessageNative>,
     pub summary: String,
@@ -2323,6 +2332,8 @@ pub struct SessionInboxUpdateInput {
 pub struct SessionGenerateInput {
     pub session_id: SessionID,
     pub prompt: String,
+    pub files: Option<Vec<PromptInputFileAttachment>>,
+    pub skills: Option<Vec<PromptInputSkillAttachment>>,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, Default)]
@@ -3388,6 +3399,136 @@ pub struct SessionContextUsageRawInfo {
 /// Output of `Client::experimental_session_context_raw`.
 pub type ExperimentalSessionContextRawOutput = SessionContextUsageRawInfo;
 
+literal_enum! {
+/// `SessionAsset.Type`
+SessionAssetType {
+    Image => "image",
+    Video => "video",
+    Audio => "audio",
+    Document => "document",
+}
+}
+
+literal_enum! {
+/// `SessionAsset.Order`
+SessionAssetOrder {
+    Asc => "asc",
+    Desc => "desc",
+}
+}
+
+literal_enum! {
+/// `SessionAsset.Source`
+SessionAssetSource {
+    User => "user",
+    Tool => "tool",
+    Generated => "generated",
+    Reply => "reply",
+    Written => "written",
+}
+}
+
+string_type!(SessionAssetListCursor, "`SessionAsset.ListCursor`");
+
+/// Input of `Client::experimental_session_asset`.
+#[derive(Debug, Clone, PartialEq, Default)]
+pub struct ExperimentalSessionAssetInput {
+    pub session_id: SessionID,
+    pub r#type: Option<Vec<SessionAssetType>>,
+    pub order: Option<SessionAssetOrder>,
+    pub counts: Option<bool>,
+    pub source: Option<SessionAssetSource>,
+    pub message_id: Option<SessionMessageID>,
+    pub distinct: Option<bool>,
+    pub limit: Option<i64>,
+    pub cursor: Option<SessionAssetListCursor>,
+}
+
+string_type!(BlobID, "`Blob.ID`");
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, Default)]
+pub struct BlobSize {
+    #[serde(serialize_with = "crate::ser::number")]
+    pub width: f64,
+    #[serde(serialize_with = "crate::ser::number")]
+    pub height: f64,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, Default)]
+pub struct SessionAssetTime {
+    #[serde(serialize_with = "crate::ser::number")]
+    pub created: f64,
+    #[serde(serialize_with = "crate::ser::number")]
+    pub updated: f64,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct SessionAssetInfo {
+    pub id: String,
+    #[serde(rename = "sessionID")]
+    pub session_id: SessionID,
+    #[serde(rename = "messageID")]
+    pub message_id: SessionMessageID,
+    #[serde(rename = "callID", default, skip_serializing_if = "Option::is_none")]
+    pub call_id: Option<String>,
+    pub source: SessionAssetSource,
+    pub r#type: SessionAssetType,
+    pub mime: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub name: Option<String>,
+    pub key: String,
+    /// The blob holding its bytes; read them from /api/experimental/blob/:blobID/content.
+    #[serde(rename = "blobID", default, skip_serializing_if = "Option::is_none")]
+    pub blob_id: Option<BlobID>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub path: Option<String>,
+    #[serde(rename = "environmentID", default, skip_serializing_if = "Option::is_none")]
+    pub environment_id: Option<String>,
+    #[serde(default, serialize_with = "crate::ser::option_number", skip_serializing_if = "Option::is_none")]
+    pub bytes: Option<f64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub size: Option<BlobSize>,
+    #[serde(
+        rename = "durationMs",
+        default,
+        serialize_with = "crate::ser::option_number",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub duration_ms: Option<f64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub text: Option<String>,
+    pub time: SessionAssetTime,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, Default)]
+pub struct SessionAssetListResponseCursor {
+    #[serde(default, deserialize_with = "crate::de::double_option", skip_serializing_if = "Option::is_none")]
+    pub next: Option<Option<SessionAssetListCursor>>,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, Default)]
+pub struct SessionAssetCounts {
+    #[serde(serialize_with = "crate::ser::number")]
+    pub image: f64,
+    #[serde(serialize_with = "crate::ser::number")]
+    pub video: f64,
+    #[serde(serialize_with = "crate::ser::number")]
+    pub audio: f64,
+    #[serde(serialize_with = "crate::ser::number")]
+    pub document: f64,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, Default)]
+pub struct SessionAssetListResponse {
+    pub data: Vec<SessionAssetInfo>,
+    pub cursor: SessionAssetListResponseCursor,
+    #[serde(default, deserialize_with = "crate::de::double_option", skip_serializing_if = "Option::is_none")]
+    pub counts: Option<Option<SessionAssetCounts>>,
+}
+
+/// Output of `Client::experimental_session_asset`.
+pub type ExperimentalSessionAssetOutput = SessionAssetListResponse;
+
 /// Input of `Client::experimental_session_instructions_entry_list`.
 #[derive(Debug, Clone, PartialEq, Default)]
 pub struct ExperimentalSessionInstructionsEntryListInput {
@@ -4140,6 +4281,8 @@ pub struct SessionStepStartedData {
     pub assistant_message_id: SessionMessageID,
     pub agent: AgentID,
     pub model: ModelRef,
+    #[serde(rename = "credentialID", default, skip_serializing_if = "Option::is_none")]
+    pub credential_id: Option<CredentialID>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub snapshot: Option<SnapshotID>,
     pub started: i64,
@@ -4568,6 +4711,8 @@ pub struct SessionCompactionEndedData {
     pub reason: SessionMessageCompactionRunningReason,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub model: Option<ModelRef>,
+    #[serde(rename = "credentialID", default, skip_serializing_if = "Option::is_none")]
+    pub credential_id: Option<CredentialID>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub native: Option<SessionMessageNative>,
     pub text: String,
@@ -5632,6 +5777,31 @@ pub struct ModelCompatibility {
     pub media_input: Option<ModelMediaInput>,
 }
 
+literal_enum! {
+ModelRealtimeTransportsItem {
+    Webrtc => "webrtc",
+    Websocket => "websocket",
+}
+}
+
+literal_enum! {
+/// `Model.RealtimeAuth`
+ModelRealtimeAuth {
+    Ephemeral => "ephemeral",
+    None => "none",
+    Direct => "direct",
+}
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, Default)]
+pub struct ModelRealtime {
+    pub protocol: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub transports: Option<Vec<ModelRealtimeTransportsItem>>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub auth: Option<ModelRealtimeAuth>,
+}
+
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, Default)]
 pub struct ModelSettings {
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -5705,6 +5875,8 @@ pub struct ModelInfoExperimental {
     pub speed: Option<ModelSpeed>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub promotion: Option<ModelPromotion>,
+    #[serde(rename = "defaultVariant", default, skip_serializing_if = "Option::is_none")]
+    pub default_variant: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, Default)]
@@ -5776,6 +5948,8 @@ pub struct ModelInfo {
     pub compatibility: Option<ModelCompatibility>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub package: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub realtime: Option<ModelRealtime>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub settings: Option<ModelSettings>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -5874,10 +6048,72 @@ pub struct GenerateImageResult {
     pub tokens: Option<GenerateUsage>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub native: Option<GenerateNative>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub warnings: Option<Vec<String>>,
 }
 
 /// Output of `Client::experimental_generate_image`.
 pub type ExperimentalGenerateImageOutput = GenerateImageResult;
+
+/// Input of `Client::experimental_generate_speech`.
+#[derive(Debug, Clone, PartialEq, Default)]
+pub struct ExperimentalGenerateSpeechInput {
+    pub model: ModelRef,
+    pub text: String,
+    pub voice: Option<String>,
+    pub format: Option<String>,
+    pub speed: Option<f64>,
+    pub language: Option<String>,
+    pub instructions: Option<String>,
+}
+
+literal_enum! {
+ExperimentalGenerateTranscriptionInputTimestamps {
+    Segment => "segment",
+    Word => "word",
+}
+}
+
+/// Input of `Client::experimental_generate_transcription`.
+#[derive(Debug, Clone, PartialEq, Default)]
+pub struct ExperimentalGenerateTranscriptionInput {
+    pub model: ModelRef,
+    pub audio: GenerateFile,
+    pub language: Option<String>,
+    pub prompt: Option<String>,
+    pub timestamps: Option<ExperimentalGenerateTranscriptionInputTimestamps>,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, Default)]
+pub struct GenerateTranscriptionTiming {
+    pub text: String,
+    #[serde(rename = "startSeconds", serialize_with = "crate::ser::number")]
+    pub start_seconds: f64,
+    #[serde(rename = "endSeconds", serialize_with = "crate::ser::number")]
+    pub end_seconds: f64,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, Default)]
+pub struct GenerateTranscriptionResult {
+    pub text: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub language: Option<String>,
+    #[serde(default, serialize_with = "crate::ser::option_number", skip_serializing_if = "Option::is_none")]
+    pub duration: Option<f64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub segments: Option<Vec<GenerateTranscriptionTiming>>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub words: Option<Vec<GenerateTranscriptionTiming>>,
+    #[serde(default, serialize_with = "crate::ser::option_number", skip_serializing_if = "Option::is_none")]
+    pub cost: Option<MoneyUSD>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub tokens: Option<GenerateUsage>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub native: Option<GenerateNative>,
+}
+
+/// Output of `Client::experimental_generate_transcription`.
+pub type ExperimentalGenerateTranscriptionOutput = GenerateTranscriptionResult;
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, Default)]
 pub struct GenerateImageFile {
@@ -5918,8 +6154,6 @@ pub struct ExperimentalGenerateVideoGetInput {
     pub id: GenerateVideoID,
 }
 
-string_type!(BlobID, "`Blob.ID`");
-
 /// `Blob.Metadata`
 pub type BlobMetadata = IndexMap<String, serde_json::Value>;
 
@@ -5929,14 +6163,6 @@ pub struct BlobImageTime {
     pub created: f64,
     #[serde(serialize_with = "crate::ser::number")]
     pub updated: f64,
-}
-
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, Default)]
-pub struct BlobSize {
-    #[serde(serialize_with = "crate::ser::number")]
-    pub width: f64,
-    #[serde(serialize_with = "crate::ser::number")]
-    pub height: f64,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, Default)]
@@ -6939,8 +7165,6 @@ impl IntegrationMethod {
     }
 }
 
-string_type!(CredentialID, "`Credential.ID`");
-
 literal_enum! {
 ConnectionCredentialInfoMethod {
     Key => "key",
@@ -7024,6 +7248,12 @@ impl ConnectionInfo {
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, Default)]
+pub struct IntegrationInfoExperimental {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub status: Option<ConnectionStatus>,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, Default)]
 pub struct IntegrationInfo {
     pub id: IntegrationID,
     pub name: String,
@@ -7031,6 +7261,8 @@ pub struct IntegrationInfo {
     pub metadata: Option<IndexMap<String, serde_json::Value>>,
     pub methods: Vec<IntegrationMethod>,
     pub connections: Vec<ConnectionInfo>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub experimental: Option<IntegrationInfoExperimental>,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, Default)]
@@ -7108,6 +7340,8 @@ pub struct IntegrationAttempt {
     pub mode: IntegrationAttemptMode,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub paste: Option<bool>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub notice: Option<String>,
     pub time: IntegrationAttemptTime,
 }
 
@@ -8435,7 +8669,7 @@ pub struct LocationShutdown {
     pub created: f64,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub metadata: Option<IndexMap<String, serde_json::Value>>,
-    pub r#type: tag::LocationShutdown,
+    pub r#type: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub location: Option<LocationRef>,
     pub data: LocationShutdownData,
@@ -8451,7 +8685,7 @@ pub struct ModelsDevRefreshed {
     pub created: f64,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub metadata: Option<IndexMap<String, serde_json::Value>>,
-    pub r#type: tag::ModelsDevRefreshed,
+    pub r#type: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub location: Option<LocationRef>,
     pub data: ModelsDevRefreshedData,
@@ -8472,7 +8706,7 @@ pub struct CredentialUpdated {
     pub created: f64,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub metadata: Option<IndexMap<String, serde_json::Value>>,
-    pub r#type: tag::CredentialUpdated,
+    pub r#type: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub location: Option<LocationRef>,
     pub data: CredentialUpdatedData,
@@ -8493,7 +8727,7 @@ pub struct CredentialSwitched {
     pub created: f64,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub metadata: Option<IndexMap<String, serde_json::Value>>,
-    pub r#type: tag::CredentialSwitched,
+    pub r#type: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub location: Option<LocationRef>,
     pub data: CredentialSwitchedData,
@@ -8509,7 +8743,7 @@ pub struct IntegrationUpdated {
     pub created: f64,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub metadata: Option<IndexMap<String, serde_json::Value>>,
-    pub r#type: tag::IntegrationUpdated,
+    pub r#type: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub location: Option<LocationRef>,
     pub data: IntegrationUpdatedData,
@@ -8525,7 +8759,7 @@ pub struct ProviderUpdated {
     pub created: f64,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub metadata: Option<IndexMap<String, serde_json::Value>>,
-    pub r#type: tag::ProviderUpdated,
+    pub r#type: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub location: Option<LocationRef>,
     pub data: ProviderUpdatedData,
@@ -8541,7 +8775,7 @@ pub struct ModelUpdated {
     pub created: f64,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub metadata: Option<IndexMap<String, serde_json::Value>>,
-    pub r#type: tag::ModelUpdated,
+    pub r#type: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub location: Option<LocationRef>,
     pub data: ModelUpdatedData,
@@ -8557,7 +8791,7 @@ pub struct AgentUpdated {
     pub created: f64,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub metadata: Option<IndexMap<String, serde_json::Value>>,
-    pub r#type: tag::AgentUpdated,
+    pub r#type: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub location: Option<LocationRef>,
     pub data: AgentUpdatedData,
@@ -8579,7 +8813,7 @@ pub struct SessionUsageUpdated {
     pub created: f64,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub metadata: Option<IndexMap<String, serde_json::Value>>,
-    pub r#type: tag::SessionUsageUpdated,
+    pub r#type: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub location: Option<LocationRef>,
     pub data: SessionUsageUpdatedData,
@@ -8602,7 +8836,7 @@ pub struct SessionTextDelta {
     pub created: f64,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub metadata: Option<IndexMap<String, serde_json::Value>>,
-    pub r#type: tag::SessionTextDelta,
+    pub r#type: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub location: Option<LocationRef>,
     pub data: SessionTextDeltaData,
@@ -8615,7 +8849,7 @@ pub struct SessionReasoningDelta {
     pub created: f64,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub metadata: Option<IndexMap<String, serde_json::Value>>,
-    pub r#type: tag::SessionReasoningDelta,
+    pub r#type: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub location: Option<LocationRef>,
     pub data: SessionTextDeltaData,
@@ -8638,10 +8872,33 @@ pub struct SessionToolInputDelta {
     pub created: f64,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub metadata: Option<IndexMap<String, serde_json::Value>>,
-    pub r#type: tag::SessionToolInputDelta,
+    pub r#type: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub location: Option<LocationRef>,
     pub data: SessionToolInputDeltaData,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, Default)]
+pub struct SessionToolInputProgressData {
+    #[serde(rename = "sessionID")]
+    pub session_id: SessionID,
+    #[serde(rename = "assistantMessageID")]
+    pub assistant_message_id: SessionMessageID,
+    pub id: String,
+    pub received: i64,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, Default)]
+pub struct SessionToolInputProgress {
+    pub id: EventID,
+    #[serde(serialize_with = "crate::ser::number")]
+    pub created: f64,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub metadata: Option<IndexMap<String, serde_json::Value>>,
+    pub r#type: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub location: Option<LocationRef>,
+    pub data: SessionToolInputProgressData,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, Default)]
@@ -8661,7 +8918,7 @@ pub struct SessionToolProgress {
     pub created: f64,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub metadata: Option<IndexMap<String, serde_json::Value>>,
-    pub r#type: tag::SessionToolProgress,
+    pub r#type: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub location: Option<LocationRef>,
     pub data: SessionToolProgressData,
@@ -8681,7 +8938,7 @@ pub struct SessionCompactionDelta {
     pub created: f64,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub metadata: Option<IndexMap<String, serde_json::Value>>,
-    pub r#type: tag::SessionCompactionDelta,
+    pub r#type: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub location: Option<LocationRef>,
     pub data: SessionCompactionDeltaData,
@@ -8708,7 +8965,7 @@ pub struct FilesystemChanged {
     pub created: f64,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub metadata: Option<IndexMap<String, serde_json::Value>>,
-    pub r#type: tag::FilesystemChanged,
+    pub r#type: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub location: Option<LocationRef>,
     pub data: FilesystemChangedData,
@@ -8724,7 +8981,7 @@ pub struct ReferenceUpdated {
     pub created: f64,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub metadata: Option<IndexMap<String, serde_json::Value>>,
-    pub r#type: tag::ReferenceUpdated,
+    pub r#type: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub location: Option<LocationRef>,
     pub data: ReferenceUpdatedData,
@@ -8754,7 +9011,7 @@ pub struct PermissionAsked {
     pub created: f64,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub metadata: Option<IndexMap<String, serde_json::Value>>,
-    pub r#type: tag::PermissionAsked,
+    pub r#type: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub location: Option<LocationRef>,
     pub data: PermissionAskedData,
@@ -8776,7 +9033,7 @@ pub struct PermissionReplied {
     pub created: f64,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub metadata: Option<IndexMap<String, serde_json::Value>>,
-    pub r#type: tag::PermissionReplied,
+    pub r#type: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub location: Option<LocationRef>,
     pub data: PermissionRepliedData,
@@ -8792,7 +9049,7 @@ pub struct PluginUpdated {
     pub created: f64,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub metadata: Option<IndexMap<String, serde_json::Value>>,
-    pub r#type: tag::PluginUpdated,
+    pub r#type: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub location: Option<LocationRef>,
     pub data: PluginUpdatedData,
@@ -8821,7 +9078,7 @@ pub struct ProjectUpdated {
     pub created: f64,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub metadata: Option<IndexMap<String, serde_json::Value>>,
-    pub r#type: tag::ProjectUpdated,
+    pub r#type: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub location: Option<LocationRef>,
     pub data: ProjectUpdatedData,
@@ -8840,7 +9097,7 @@ pub struct WorktreeUpdated {
     pub created: f64,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub metadata: Option<IndexMap<String, serde_json::Value>>,
-    pub r#type: tag::WorktreeUpdated,
+    pub r#type: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub location: Option<LocationRef>,
     pub data: WorktreeUpdatedData,
@@ -8863,7 +9120,7 @@ pub struct WorktreeResolved {
     pub created: f64,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub metadata: Option<IndexMap<String, serde_json::Value>>,
-    pub r#type: tag::WorktreeResolved,
+    pub r#type: String,
     pub durable: SessionCreatedDurable,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub location: Option<LocationRef>,
@@ -8880,7 +9137,7 @@ pub struct CommandUpdated {
     pub created: f64,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub metadata: Option<IndexMap<String, serde_json::Value>>,
-    pub r#type: tag::CommandUpdated,
+    pub r#type: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub location: Option<LocationRef>,
     pub data: CommandUpdatedData,
@@ -8896,7 +9153,7 @@ pub struct ConfigUpdated {
     pub created: f64,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub metadata: Option<IndexMap<String, serde_json::Value>>,
-    pub r#type: tag::ConfigUpdated,
+    pub r#type: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub location: Option<LocationRef>,
     pub data: ConfigUpdatedData,
@@ -8912,7 +9169,7 @@ pub struct SkillUpdated {
     pub created: f64,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub metadata: Option<IndexMap<String, serde_json::Value>>,
-    pub r#type: tag::SkillUpdated,
+    pub r#type: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub location: Option<LocationRef>,
     pub data: SkillUpdatedData,
@@ -8952,7 +9209,7 @@ pub struct PtyCreated {
     pub created: f64,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub metadata: Option<IndexMap<String, serde_json::Value>>,
-    pub r#type: tag::PtyCreated,
+    pub r#type: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub location: Option<LocationRef>,
     pub data: PtyCreatedData,
@@ -8965,7 +9222,7 @@ pub struct PtyUpdated {
     pub created: f64,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub metadata: Option<IndexMap<String, serde_json::Value>>,
-    pub r#type: tag::PtyUpdated,
+    pub r#type: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub location: Option<LocationRef>,
     pub data: PtyCreatedData,
@@ -8985,7 +9242,7 @@ pub struct PtyExited {
     pub created: f64,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub metadata: Option<IndexMap<String, serde_json::Value>>,
-    pub r#type: tag::PtyExited,
+    pub r#type: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub location: Option<LocationRef>,
     pub data: PtyExitedData,
@@ -9003,7 +9260,7 @@ pub struct PtyDeleted {
     pub created: f64,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub metadata: Option<IndexMap<String, serde_json::Value>>,
-    pub r#type: tag::PtyDeleted,
+    pub r#type: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub location: Option<LocationRef>,
     pub data: PtyDeletedData,
@@ -9056,7 +9313,7 @@ pub struct PersistentPtyAdded {
     pub created: f64,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub metadata: Option<IndexMap<String, serde_json::Value>>,
-    pub r#type: tag::PersistentPtyAdded,
+    pub r#type: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub location: Option<LocationRef>,
     pub data: PersistentPtyAddedData,
@@ -9077,7 +9334,7 @@ pub struct PersistentPtyRemoved {
     pub created: f64,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub metadata: Option<IndexMap<String, serde_json::Value>>,
-    pub r#type: tag::PersistentPtyRemoved,
+    pub r#type: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub location: Option<LocationRef>,
     pub data: PersistentPtyRemovedData,
@@ -9090,7 +9347,7 @@ pub struct PersistentPtyUpdated {
     pub created: f64,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub metadata: Option<IndexMap<String, serde_json::Value>>,
-    pub r#type: tag::PersistentPtyUpdated,
+    pub r#type: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub location: Option<LocationRef>,
     pub data: PersistentPtyAddedData,
@@ -9108,7 +9365,7 @@ pub struct ShellCreated {
     pub created: f64,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub metadata: Option<IndexMap<String, serde_json::Value>>,
-    pub r#type: tag::ShellCreated,
+    pub r#type: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub location: Option<LocationRef>,
     pub data: ShellCreatedData,
@@ -9129,7 +9386,7 @@ pub struct ShellExited {
     pub created: f64,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub metadata: Option<IndexMap<String, serde_json::Value>>,
-    pub r#type: tag::ShellExited,
+    pub r#type: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub location: Option<LocationRef>,
     pub data: ShellExitedData,
@@ -9147,7 +9404,7 @@ pub struct ShellDeleted {
     pub created: f64,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub metadata: Option<IndexMap<String, serde_json::Value>>,
-    pub r#type: tag::ShellDeleted,
+    pub r#type: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub location: Option<LocationRef>,
     pub data: ShellDeletedData,
@@ -9171,6 +9428,27 @@ pub struct JobTime {
     pub completed: Option<f64>,
 }
 
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, Default)]
+pub struct JobProgress {
+    #[serde(default, serialize_with = "crate::ser::option_number", skip_serializing_if = "Option::is_none")]
+    pub progress: Option<f64>,
+    #[serde(default, serialize_with = "crate::ser::option_number", skip_serializing_if = "Option::is_none")]
+    pub total: Option<f64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub message: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub phase: Option<String>,
+    #[serde(
+        rename = "etaSeconds",
+        default,
+        serialize_with = "crate::ser::option_number",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub eta_seconds: Option<f64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub previews: Option<Vec<String>>,
+}
+
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct JobShell {
     pub kind: tag::Shell,
@@ -9181,9 +9459,13 @@ pub struct JobShell {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub title: Option<String>,
     pub time: JobTime,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub progress: Option<JobProgress>,
     #[serde(rename = "shellID")]
     pub shell_id: String,
     pub command: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub persistent: Option<bool>,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -9196,6 +9478,8 @@ pub struct JobSubagent {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub title: Option<String>,
     pub time: JobTime,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub progress: Option<JobProgress>,
     #[serde(rename = "childSessionID")]
     pub child_session_id: SessionID,
     pub agent: String,
@@ -9212,6 +9496,8 @@ pub struct JobImage {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub title: Option<String>,
     pub time: JobTime,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub progress: Option<JobProgress>,
     pub path: String,
     pub model: String,
 }
@@ -9226,6 +9512,8 @@ pub struct JobVideo {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub title: Option<String>,
     pub time: JobTime,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub progress: Option<JobProgress>,
     pub path: String,
 }
 
@@ -9239,6 +9527,8 @@ pub struct JobCodeMode {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub title: Option<String>,
     pub time: JobTime,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub progress: Option<JobProgress>,
 }
 
 /// `Job.Info`, tagged by `kind`.
@@ -9372,6 +9662,18 @@ impl JobInfo {
         }
     }
 
+    /// The `progress` field, of the members that have it.
+    pub fn progress(&self) -> Option<&JobProgress> {
+        match self {
+            Self::Shell(value) => value.progress.as_ref(),
+            Self::Subagent(value) => value.progress.as_ref(),
+            Self::Image(value) => value.progress.as_ref(),
+            Self::Video(value) => value.progress.as_ref(),
+            Self::Codemode(value) => value.progress.as_ref(),
+            Self::Unknown(_) => None,
+        }
+    }
+
     /// The `path` field, of the members that have it.
     pub fn path(&self) -> Option<&str> {
         match self {
@@ -9394,7 +9696,7 @@ pub struct ExperimentalJobUpdated {
     pub created: f64,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub metadata: Option<IndexMap<String, serde_json::Value>>,
-    pub r#type: tag::ExperimentalJobUpdated,
+    pub r#type: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub location: Option<LocationRef>,
     pub data: ExperimentalJobUpdatedData,
@@ -9412,7 +9714,7 @@ pub struct FormCreated {
     pub created: f64,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub metadata: Option<IndexMap<String, serde_json::Value>>,
-    pub r#type: tag::FormCreated,
+    pub r#type: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub location: Option<LocationRef>,
     pub data: FormCreatedData,
@@ -9433,7 +9735,7 @@ pub struct FormReplied {
     pub created: f64,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub metadata: Option<IndexMap<String, serde_json::Value>>,
-    pub r#type: tag::FormReplied,
+    pub r#type: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub location: Option<LocationRef>,
     pub data: FormRepliedData,
@@ -9453,7 +9755,7 @@ pub struct FormCancelled {
     pub created: f64,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub metadata: Option<IndexMap<String, serde_json::Value>>,
-    pub r#type: tag::FormCancelled,
+    pub r#type: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub location: Option<LocationRef>,
     pub data: FormCancelledData,
@@ -9469,7 +9771,7 @@ pub struct WebsearchUpdated {
     pub created: f64,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub metadata: Option<IndexMap<String, serde_json::Value>>,
-    pub r#type: tag::WebsearchUpdated,
+    pub r#type: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub location: Option<LocationRef>,
     pub data: WebsearchUpdatedData,
@@ -9485,7 +9787,7 @@ pub struct ExperimentalPushUpdated {
     pub created: f64,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub metadata: Option<IndexMap<String, serde_json::Value>>,
-    pub r#type: tag::ExperimentalPushUpdated,
+    pub r#type: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub location: Option<LocationRef>,
     pub data: ExperimentalPushUpdatedData,
@@ -9501,10 +9803,64 @@ pub struct ArtifactUpdated {
     pub created: f64,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub metadata: Option<IndexMap<String, serde_json::Value>>,
-    pub r#type: tag::ArtifactUpdated,
+    pub r#type: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub location: Option<LocationRef>,
     pub data: ArtifactUpdatedData,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct SessionAssetAddedData {
+    #[serde(rename = "sessionID")]
+    pub session_id: SessionID,
+    pub asset: SessionAssetInfo,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct SessionAssetAdded {
+    pub id: EventID,
+    #[serde(serialize_with = "crate::ser::number")]
+    pub created: f64,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub metadata: Option<IndexMap<String, serde_json::Value>>,
+    pub r#type: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub location: Option<LocationRef>,
+    pub data: SessionAssetAddedData,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct SessionAssetUpdated {
+    pub id: EventID,
+    #[serde(serialize_with = "crate::ser::number")]
+    pub created: f64,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub metadata: Option<IndexMap<String, serde_json::Value>>,
+    pub r#type: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub location: Option<LocationRef>,
+    pub data: SessionAssetAddedData,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, Default)]
+pub struct SessionAssetRemovedData {
+    #[serde(rename = "sessionID")]
+    pub session_id: SessionID,
+    #[serde(rename = "assetID")]
+    pub asset_id: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, Default)]
+pub struct SessionAssetRemoved {
+    pub id: EventID,
+    #[serde(serialize_with = "crate::ser::number")]
+    pub created: f64,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub metadata: Option<IndexMap<String, serde_json::Value>>,
+    pub r#type: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub location: Option<LocationRef>,
+    pub data: SessionAssetRemovedData,
 }
 
 string_type!(EnvSecretName, "`EnvSecret.Name`");
@@ -9532,7 +9888,7 @@ pub struct EnvSecretUpdated {
     pub created: f64,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub metadata: Option<IndexMap<String, serde_json::Value>>,
-    pub r#type: tag::EnvSecretUpdated,
+    pub r#type: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub location: Option<LocationRef>,
     pub data: EnvSecretUpdatedData,
@@ -9623,7 +9979,7 @@ pub struct SessionStatusUpdated {
     pub created: f64,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub metadata: Option<IndexMap<String, serde_json::Value>>,
-    pub r#type: tag::SessionStatus,
+    pub r#type: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub location: Option<LocationRef>,
     pub data: SessionStatusUpdatedData,
@@ -9636,7 +9992,7 @@ pub struct SessionIdle {
     pub created: f64,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub metadata: Option<IndexMap<String, serde_json::Value>>,
-    pub r#type: tag::SessionIdle,
+    pub r#type: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub location: Option<LocationRef>,
     pub data: SessionArchivedData,
@@ -9654,7 +10010,7 @@ pub struct TuiPromptAppend {
     pub created: f64,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub metadata: Option<IndexMap<String, serde_json::Value>>,
-    pub r#type: tag::TuiPromptAppend,
+    pub r#type: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub location: Option<LocationRef>,
     pub data: TuiPromptAppendData,
@@ -9672,7 +10028,7 @@ pub struct TuiCommandExecute {
     pub created: f64,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub metadata: Option<IndexMap<String, serde_json::Value>>,
-    pub r#type: tag::TuiCommandExecute,
+    pub r#type: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub location: Option<LocationRef>,
     pub data: TuiCommandExecuteData,
@@ -9704,7 +10060,7 @@ pub struct TuiToastShow {
     pub created: f64,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub metadata: Option<IndexMap<String, serde_json::Value>>,
-    pub r#type: tag::TuiToastShow,
+    pub r#type: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub location: Option<LocationRef>,
     pub data: TuiToastShowData,
@@ -9717,7 +10073,7 @@ pub struct TuiSessionSelect {
     pub created: f64,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub metadata: Option<IndexMap<String, serde_json::Value>>,
-    pub r#type: tag::TuiSessionSelect,
+    pub r#type: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub location: Option<LocationRef>,
     pub data: SessionArchivedData,
@@ -9735,7 +10091,7 @@ pub struct InstallationUpdated {
     pub created: f64,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub metadata: Option<IndexMap<String, serde_json::Value>>,
-    pub r#type: tag::InstallationUpdated,
+    pub r#type: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub location: Option<LocationRef>,
     pub data: InstallationUpdatedData,
@@ -9748,7 +10104,7 @@ pub struct InstallationUpdateAvailable {
     pub created: f64,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub metadata: Option<IndexMap<String, serde_json::Value>>,
-    pub r#type: tag::InstallationUpdateAvailable,
+    pub r#type: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub location: Option<LocationRef>,
     pub data: InstallationUpdatedData,
@@ -9767,7 +10123,7 @@ pub struct VcsBranchUpdated {
     pub created: f64,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub metadata: Option<IndexMap<String, serde_json::Value>>,
-    pub r#type: tag::VcsBranchUpdated,
+    pub r#type: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub location: Option<LocationRef>,
     pub data: VcsBranchUpdatedData,
@@ -9785,7 +10141,7 @@ pub struct McpStatusChanged {
     pub created: f64,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub metadata: Option<IndexMap<String, serde_json::Value>>,
-    pub r#type: tag::McpStatusChanged,
+    pub r#type: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub location: Option<LocationRef>,
     pub data: McpStatusChangedData,
@@ -9798,7 +10154,7 @@ pub struct McpResourcesChanged {
     pub created: f64,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub metadata: Option<IndexMap<String, serde_json::Value>>,
-    pub r#type: tag::McpResourcesChanged,
+    pub r#type: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub location: Option<LocationRef>,
     pub data: McpStatusChangedData,
@@ -9826,7 +10182,7 @@ pub struct ExperimentalMcpEvent {
     pub created: f64,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub metadata: Option<IndexMap<String, serde_json::Value>>,
-    pub r#type: tag::ExperimentalMcpEvent,
+    pub r#type: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub location: Option<LocationRef>,
     pub data: ExperimentalMcpEventData,
@@ -9846,7 +10202,7 @@ pub struct ExperimentalSpaceResync {
     pub created: f64,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub metadata: Option<IndexMap<String, serde_json::Value>>,
-    pub r#type: tag::ExperimentalSpaceResync,
+    pub r#type: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub location: Option<LocationRef>,
     pub data: ExperimentalSpaceResyncData,
@@ -9874,7 +10230,7 @@ pub struct ExperimentalSpaceUpdated {
     pub created: f64,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub metadata: Option<IndexMap<String, serde_json::Value>>,
-    pub r#type: tag::ExperimentalSpaceUpdated,
+    pub r#type: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub location: Option<LocationRef>,
     pub data: ExperimentalSpaceUpdatedData,
@@ -9894,7 +10250,7 @@ pub struct ExperimentalSpaceDeleted {
     pub created: f64,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub metadata: Option<IndexMap<String, serde_json::Value>>,
-    pub r#type: tag::ExperimentalSpaceDeleted,
+    pub r#type: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub location: Option<LocationRef>,
     pub data: ExperimentalSpaceDeletedData,
@@ -9925,122 +10281,126 @@ pub struct V2EventServerConnected {
     pub metadata: Option<IndexMap<String, serde_json::Value>>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub location: Option<LocationPublicRef>,
-    pub r#type: tag::ServerConnected,
+    pub r#type: String,
     pub data: V2EventServerConnectedData,
 }
 
-/// `V2Event`, tagged by `type`.
+/// `V2Event`
 #[derive(Debug, Clone, PartialEq, Serialize)]
 #[serde(untagged)]
 pub enum V2Event {
-    LocationShutdown(LocationShutdown),
-    ModelsDevRefreshed(ModelsDevRefreshed),
-    CredentialUpdated(CredentialUpdated),
-    CredentialSwitched(CredentialSwitched),
-    IntegrationUpdated(IntegrationUpdated),
-    ProviderUpdated(ProviderUpdated),
-    ModelUpdated(ModelUpdated),
-    AgentUpdated(AgentUpdated),
-    SessionCreated(SessionCreated),
-    SessionAgentSelected(SessionAgentSelected),
-    SessionModelSelected(SessionModelSelected),
-    SessionMoved(SessionMoved),
-    SessionRenamed(SessionRenamed),
-    SessionMetadataUpdated(SessionMetadataUpdated),
-    SessionPermissions(SessionPermissions),
-    SessionViewed(SessionViewed),
-    SessionArchived(SessionArchived),
-    SessionUnarchived(SessionUnarchived),
-    SessionUsageUpdated(SessionUsageUpdated),
-    SessionDeleted(SessionDeleted),
-    SessionForked(SessionForked),
-    SessionInboxDelivered(SessionInboxDelivered),
-    SessionInboxEnqueued(SessionInboxEnqueued),
-    SessionInboxCancelled(SessionInboxCancelled),
-    SessionInboxDeliveryChanged(SessionInboxDeliveryChanged),
-    SessionExecutionStarted(SessionExecutionStarted),
-    SessionExecutionSucceeded(SessionExecutionSucceeded),
-    SessionExecutionFailed(SessionExecutionFailed),
-    SessionExecutionInterrupted(SessionExecutionInterrupted),
-    SessionInstructionsUpdated(SessionInstructionsUpdated),
-    SessionSynthetic(SessionSynthetic),
-    SessionSkillActivated(SessionSkillActivated),
-    SessionShellStarted(SessionShellStarted),
-    SessionShellEnded(SessionShellEnded),
-    SessionStepStarted(SessionStepStarted),
-    SessionStepFirstToken(SessionStepFirstToken),
-    SessionStepStreamed(SessionStepStreamed),
-    SessionStepEnded(SessionStepEnded),
-    SessionStepFailed(SessionStepFailed),
-    SessionTextStarted(SessionTextStarted),
-    SessionTextDelta(SessionTextDelta),
-    SessionTextEnded(SessionTextEnded),
-    SessionReasoningStarted(SessionReasoningStarted),
-    SessionReasoningDelta(SessionReasoningDelta),
-    SessionReasoningEnded(SessionReasoningEnded),
-    SessionToolInputStarted(SessionToolInputStarted),
-    SessionToolInputDelta(SessionToolInputDelta),
-    SessionToolInputEnded(SessionToolInputEnded),
-    SessionToolCalled(SessionToolCalled),
-    SessionToolDurable(SessionToolDurable),
-    SessionToolProgress(SessionToolProgress),
-    SessionToolSuccess(SessionToolSuccess),
-    SessionToolFailed(SessionToolFailed),
-    SessionRetryScheduled(SessionRetryScheduled),
-    SessionCompactionStarted(SessionCompactionStarted),
-    SessionCompactionDelta(SessionCompactionDelta),
-    SessionCompactionEnded(SessionCompactionEnded),
-    SessionCompactionFailed(SessionCompactionFailed),
-    SessionRevertStaged(SessionRevertStaged),
-    SessionRevertCleared(SessionRevertCleared),
-    SessionRevertCommitted(SessionRevertCommitted),
-    FilesystemChanged(FilesystemChanged),
-    ReferenceUpdated(ReferenceUpdated),
-    PermissionAsked(PermissionAsked),
-    PermissionReplied(PermissionReplied),
-    PluginUpdated(PluginUpdated),
-    ProjectUpdated(ProjectUpdated),
-    WorktreeUpdated(WorktreeUpdated),
-    WorktreeResolved(WorktreeResolved),
-    CommandUpdated(CommandUpdated),
-    ConfigUpdated(ConfigUpdated),
-    SkillUpdated(SkillUpdated),
-    PtyCreated(PtyCreated),
-    PtyUpdated(PtyUpdated),
-    PtyExited(PtyExited),
-    PtyDeleted(PtyDeleted),
-    PersistentPtyAdded(PersistentPtyAdded),
-    PersistentPtyRemoved(PersistentPtyRemoved),
-    PersistentPtyUpdated(PersistentPtyUpdated),
-    ShellCreated(ShellCreated),
-    ShellExited(ShellExited),
-    ShellDeleted(ShellDeleted),
-    ExperimentalJobUpdated(ExperimentalJobUpdated),
-    FormCreated(FormCreated),
-    FormReplied(FormReplied),
-    FormCancelled(FormCancelled),
-    WebsearchUpdated(WebsearchUpdated),
-    ExperimentalPushUpdated(ExperimentalPushUpdated),
-    ArtifactUpdated(ArtifactUpdated),
-    EnvSecretUpdated(EnvSecretUpdated),
-    SessionStatus(SessionStatusUpdated),
-    SessionIdle(SessionIdle),
-    TuiPromptAppend(TuiPromptAppend),
-    TuiCommandExecute(TuiCommandExecute),
-    TuiToastShow(TuiToastShow),
-    TuiSessionSelect(TuiSessionSelect),
-    InstallationUpdated(InstallationUpdated),
-    InstallationUpdateAvailable(InstallationUpdateAvailable),
-    VcsBranchUpdated(VcsBranchUpdated),
-    McpStatusChanged(McpStatusChanged),
-    McpResourcesChanged(McpResourcesChanged),
-    ExperimentalMcpEvent(ExperimentalMcpEvent),
-    ExperimentalSpaceResync(ExperimentalSpaceResync),
-    ExperimentalSpaceUpdated(ExperimentalSpaceUpdated),
-    ExperimentalSpaceDeleted(ExperimentalSpaceDeleted),
+    Shutdown(LocationShutdown),
+    Refreshed(ModelsDevRefreshed),
+    Updated(CredentialUpdated),
+    Switched(CredentialSwitched),
+    Updated2(IntegrationUpdated),
+    Updated3(ProviderUpdated),
+    Updated4(ModelUpdated),
+    Updated5(AgentUpdated),
+    Created(SessionCreated),
+    Selected(SessionAgentSelected),
+    Selected2(SessionModelSelected),
+    Moved(SessionMoved),
+    Renamed(SessionRenamed),
+    Updated6(SessionMetadataUpdated),
+    Permissions(SessionPermissions),
+    Viewed(SessionViewed),
+    Archived(SessionArchived),
+    Unarchived(SessionUnarchived),
+    Updated7(SessionUsageUpdated),
+    Deleted(SessionDeleted),
+    Forked(SessionForked),
+    Delivered(SessionInboxDelivered),
+    Enqueued(SessionInboxEnqueued),
+    Cancelled(SessionInboxCancelled),
+    Changed(SessionInboxDeliveryChanged),
+    Started(SessionExecutionStarted),
+    Succeeded(SessionExecutionSucceeded),
+    Failed(SessionExecutionFailed),
+    Interrupted(SessionExecutionInterrupted),
+    Updated8(SessionInstructionsUpdated),
+    Synthetic(SessionSynthetic),
+    Activated(SessionSkillActivated),
+    Started2(SessionShellStarted),
+    Ended(SessionShellEnded),
+    Started3(SessionStepStarted),
+    FirstToken(SessionStepFirstToken),
+    Streamed(SessionStepStreamed),
+    Ended2(SessionStepEnded),
+    Failed2(SessionStepFailed),
+    Started4(SessionTextStarted),
+    Delta(SessionTextDelta),
+    Ended3(SessionTextEnded),
+    Started5(SessionReasoningStarted),
+    Delta2(SessionReasoningDelta),
+    Ended4(SessionReasoningEnded),
+    Started6(SessionToolInputStarted),
+    Delta3(SessionToolInputDelta),
+    Ended5(SessionToolInputEnded),
+    Progress(SessionToolInputProgress),
+    Called(SessionToolCalled),
+    Durable(SessionToolDurable),
+    Progress2(SessionToolProgress),
+    Success(SessionToolSuccess),
+    Failed3(SessionToolFailed),
+    Scheduled(SessionRetryScheduled),
+    Started7(SessionCompactionStarted),
+    Delta4(SessionCompactionDelta),
+    Ended6(SessionCompactionEnded),
+    Failed4(SessionCompactionFailed),
+    Staged(SessionRevertStaged),
+    Cleared(SessionRevertCleared),
+    Committed(SessionRevertCommitted),
+    Changed2(FilesystemChanged),
+    Updated9(ReferenceUpdated),
+    Asked(PermissionAsked),
+    Replied(PermissionReplied),
+    Updated10(PluginUpdated),
+    Updated11(ProjectUpdated),
+    Updated12(WorktreeUpdated),
+    Resolved(WorktreeResolved),
+    Updated13(CommandUpdated),
+    Updated14(ConfigUpdated),
+    Updated15(SkillUpdated),
+    Created2(PtyCreated),
+    Updated16(PtyUpdated),
+    Exited(PtyExited),
+    Deleted2(PtyDeleted),
+    Added(PersistentPtyAdded),
+    Removed(PersistentPtyRemoved),
+    Updated17(PersistentPtyUpdated),
+    Created3(ShellCreated),
+    Exited2(ShellExited),
+    Deleted3(ShellDeleted),
+    Updated18(ExperimentalJobUpdated),
+    Created4(FormCreated),
+    Replied2(FormReplied),
+    Cancelled2(FormCancelled),
+    Updated19(WebsearchUpdated),
+    Updated20(ExperimentalPushUpdated),
+    Updated21(ArtifactUpdated),
+    Added2(SessionAssetAdded),
+    Updated22(SessionAssetUpdated),
+    Removed2(SessionAssetRemoved),
+    Updated23(EnvSecretUpdated),
+    SessionStatusUpdated(SessionStatusUpdated),
+    Idle(SessionIdle),
+    Append(TuiPromptAppend),
+    Execute(TuiCommandExecute),
+    Show(TuiToastShow),
+    Select(TuiSessionSelect),
+    Updated24(InstallationUpdated),
+    UpdateAvailable(InstallationUpdateAvailable),
+    Updated25(VcsBranchUpdated),
+    Changed3(McpStatusChanged),
+    Changed4(McpResourcesChanged),
+    Event(ExperimentalMcpEvent),
+    Resync(ExperimentalSpaceResync),
+    Updated26(ExperimentalSpaceUpdated),
+    Deleted4(ExperimentalSpaceDeleted),
     Rpc(V2EventRpc),
-    ServerConnected(V2EventServerConnected),
-    /// A member this client does not know, kept as it arrived.
+    Connected(V2EventServerConnected),
+    /// A shape this client does not know, kept as it arrived.
     Unknown(serde_json::Value),
 }
 
@@ -10051,1270 +10411,561 @@ impl<'de> Deserialize<'de> for V2Event {
 }
 
 impl V2Event {
-    pub fn from_raw(raw: &crate::de::Raw) -> Result<Self, serde_json::Error> {
-        match raw.field("type").as_str() {
-            Some("location.shutdown") => raw.variant().map(Self::LocationShutdown),
-            Some("models-dev.refreshed") => raw.variant().map(Self::ModelsDevRefreshed),
-            Some("credential.updated") => raw.variant().map(Self::CredentialUpdated),
-            Some("credential.switched") => raw.variant().map(Self::CredentialSwitched),
-            Some("integration.updated") => raw.variant().map(Self::IntegrationUpdated),
-            Some("provider.updated") => raw.variant().map(Self::ProviderUpdated),
-            Some("model.updated") => raw.variant().map(Self::ModelUpdated),
-            Some("agent.updated") => raw.variant().map(Self::AgentUpdated),
-            Some("session.created") => raw.variant().map(Self::SessionCreated),
-            Some("session.agent.selected") => raw.variant().map(Self::SessionAgentSelected),
-            Some("session.model.selected") => raw.variant().map(Self::SessionModelSelected),
-            Some("session.moved") => raw.variant().map(Self::SessionMoved),
-            Some("session.renamed") => raw.variant().map(Self::SessionRenamed),
-            Some("session.metadata.updated") => raw.variant().map(Self::SessionMetadataUpdated),
-            Some("session.permissions") => raw.variant().map(Self::SessionPermissions),
-            Some("session.viewed") => raw.variant().map(Self::SessionViewed),
-            Some("session.archived") => raw.variant().map(Self::SessionArchived),
-            Some("session.unarchived") => raw.variant().map(Self::SessionUnarchived),
-            Some("session.usage.updated") => raw.variant().map(Self::SessionUsageUpdated),
-            Some("session.deleted") => raw.variant().map(Self::SessionDeleted),
-            Some("session.forked") => raw.variant().map(Self::SessionForked),
-            Some("session.inbox.delivered") => raw.variant().map(Self::SessionInboxDelivered),
-            Some("session.inbox.enqueued") => raw.variant().map(Self::SessionInboxEnqueued),
-            Some("session.inbox.cancelled") => raw.variant().map(Self::SessionInboxCancelled),
-            Some("session.inbox.delivery.changed") => raw.variant().map(Self::SessionInboxDeliveryChanged),
-            Some("session.execution.started") => raw.variant().map(Self::SessionExecutionStarted),
-            Some("session.execution.succeeded") => raw.variant().map(Self::SessionExecutionSucceeded),
-            Some("session.execution.failed") => raw.variant().map(Self::SessionExecutionFailed),
-            Some("session.execution.interrupted") => raw.variant().map(Self::SessionExecutionInterrupted),
-            Some("session.instructions.updated") => raw.variant().map(Self::SessionInstructionsUpdated),
-            Some("session.synthetic") => raw.variant().map(Self::SessionSynthetic),
-            Some("session.skill.activated") => raw.variant().map(Self::SessionSkillActivated),
-            Some("session.shell.started") => raw.variant().map(Self::SessionShellStarted),
-            Some("session.shell.ended") => raw.variant().map(Self::SessionShellEnded),
-            Some("session.step.started") => raw.variant().map(Self::SessionStepStarted),
-            Some("session.step.first-token") => raw.variant().map(Self::SessionStepFirstToken),
-            Some("session.step.streamed") => raw.variant().map(Self::SessionStepStreamed),
-            Some("session.step.ended") => raw.variant().map(Self::SessionStepEnded),
-            Some("session.step.failed") => raw.variant().map(Self::SessionStepFailed),
-            Some("session.text.started") => raw.variant().map(Self::SessionTextStarted),
-            Some("session.text.delta") => raw.variant().map(Self::SessionTextDelta),
-            Some("session.text.ended") => raw.variant().map(Self::SessionTextEnded),
-            Some("session.reasoning.started") => raw.variant().map(Self::SessionReasoningStarted),
-            Some("session.reasoning.delta") => raw.variant().map(Self::SessionReasoningDelta),
-            Some("session.reasoning.ended") => raw.variant().map(Self::SessionReasoningEnded),
-            Some("session.tool.input.started") => raw.variant().map(Self::SessionToolInputStarted),
-            Some("session.tool.input.delta") => raw.variant().map(Self::SessionToolInputDelta),
-            Some("session.tool.input.ended") => raw.variant().map(Self::SessionToolInputEnded),
-            Some("session.tool.called") => raw.variant().map(Self::SessionToolCalled),
-            Some("session.tool.durable") => raw.variant().map(Self::SessionToolDurable),
-            Some("session.tool.progress") => raw.variant().map(Self::SessionToolProgress),
-            Some("session.tool.success") => raw.variant().map(Self::SessionToolSuccess),
-            Some("session.tool.failed") => raw.variant().map(Self::SessionToolFailed),
-            Some("session.retry.scheduled") => raw.variant().map(Self::SessionRetryScheduled),
-            Some("session.compaction.started") => raw.variant().map(Self::SessionCompactionStarted),
-            Some("session.compaction.delta") => raw.variant().map(Self::SessionCompactionDelta),
-            Some("session.compaction.ended") => raw.variant().map(Self::SessionCompactionEnded),
-            Some("session.compaction.failed") => raw.variant().map(Self::SessionCompactionFailed),
-            Some("session.revert.staged") => raw.variant().map(Self::SessionRevertStaged),
-            Some("session.revert.cleared") => raw.variant().map(Self::SessionRevertCleared),
-            Some("session.revert.committed") => raw.variant().map(Self::SessionRevertCommitted),
-            Some("filesystem.changed") => raw.variant().map(Self::FilesystemChanged),
-            Some("reference.updated") => raw.variant().map(Self::ReferenceUpdated),
-            Some("permission.asked") => raw.variant().map(Self::PermissionAsked),
-            Some("permission.replied") => raw.variant().map(Self::PermissionReplied),
-            Some("plugin.updated") => raw.variant().map(Self::PluginUpdated),
-            Some("project.updated") => raw.variant().map(Self::ProjectUpdated),
-            Some("worktree.updated") => raw.variant().map(Self::WorktreeUpdated),
-            Some("worktree.resolved") => raw.variant().map(Self::WorktreeResolved),
-            Some("command.updated") => raw.variant().map(Self::CommandUpdated),
-            Some("config.updated") => raw.variant().map(Self::ConfigUpdated),
-            Some("skill.updated") => raw.variant().map(Self::SkillUpdated),
-            Some("pty.created") => raw.variant().map(Self::PtyCreated),
-            Some("pty.updated") => raw.variant().map(Self::PtyUpdated),
-            Some("pty.exited") => raw.variant().map(Self::PtyExited),
-            Some("pty.deleted") => raw.variant().map(Self::PtyDeleted),
-            Some("persistent-pty.added") => raw.variant().map(Self::PersistentPtyAdded),
-            Some("persistent-pty.removed") => raw.variant().map(Self::PersistentPtyRemoved),
-            Some("persistent-pty.updated") => raw.variant().map(Self::PersistentPtyUpdated),
-            Some("shell.created") => raw.variant().map(Self::ShellCreated),
-            Some("shell.exited") => raw.variant().map(Self::ShellExited),
-            Some("shell.deleted") => raw.variant().map(Self::ShellDeleted),
-            Some("experimental.job.updated") => raw.variant().map(Self::ExperimentalJobUpdated),
-            Some("form.created") => raw.variant().map(Self::FormCreated),
-            Some("form.replied") => raw.variant().map(Self::FormReplied),
-            Some("form.cancelled") => raw.variant().map(Self::FormCancelled),
-            Some("websearch.updated") => raw.variant().map(Self::WebsearchUpdated),
-            Some("experimental.push.updated") => raw.variant().map(Self::ExperimentalPushUpdated),
-            Some("artifact.updated") => raw.variant().map(Self::ArtifactUpdated),
-            Some("env_secret.updated") => raw.variant().map(Self::EnvSecretUpdated),
-            Some("session.status") => raw.variant().map(Self::SessionStatus),
-            Some("session.idle") => raw.variant().map(Self::SessionIdle),
-            Some("tui.prompt.append") => raw.variant().map(Self::TuiPromptAppend),
-            Some("tui.command.execute") => raw.variant().map(Self::TuiCommandExecute),
-            Some("tui.toast.show") => raw.variant().map(Self::TuiToastShow),
-            Some("tui.session.select") => raw.variant().map(Self::TuiSessionSelect),
-            Some("installation.updated") => raw.variant().map(Self::InstallationUpdated),
-            Some("installation.update-available") => raw.variant().map(Self::InstallationUpdateAvailable),
-            Some("vcs.branch.updated") => raw.variant().map(Self::VcsBranchUpdated),
-            Some("mcp.status.changed") => raw.variant().map(Self::McpStatusChanged),
-            Some("mcp.resources.changed") => raw.variant().map(Self::McpResourcesChanged),
-            Some("experimental.mcp.event") => raw.variant().map(Self::ExperimentalMcpEvent),
-            Some("experimental.space.resync") => raw.variant().map(Self::ExperimentalSpaceResync),
-            Some("experimental.space.updated") => raw.variant().map(Self::ExperimentalSpaceUpdated),
-            Some("experimental.space.deleted") => raw.variant().map(Self::ExperimentalSpaceDeleted),
-            Some("server.connected") => raw.variant().map(Self::ServerConnected),
-            Some(tag) if tag.starts_with("rpc.") => raw.variant().map(Self::Rpc),
-            _ => raw.unknown().map(Self::Unknown),
+    fn from_raw(raw: &crate::de::Raw) -> Result<Self, serde_json::Error> {
+        if raw.field("type").as_str() == Some("location.shutdown") {
+            if let Ok(member) = raw.decode() {
+                return Ok(Self::Shutdown(member));
+            }
         }
-    }
-}
-
-impl V2Event {
-    /// The `type` tag, also of an unknown member.
-    pub fn tag(&self) -> &str {
-        match self {
-            Self::LocationShutdown(value) => value.r#type.as_str(),
-            Self::ModelsDevRefreshed(value) => value.r#type.as_str(),
-            Self::CredentialUpdated(value) => value.r#type.as_str(),
-            Self::CredentialSwitched(value) => value.r#type.as_str(),
-            Self::IntegrationUpdated(value) => value.r#type.as_str(),
-            Self::ProviderUpdated(value) => value.r#type.as_str(),
-            Self::ModelUpdated(value) => value.r#type.as_str(),
-            Self::AgentUpdated(value) => value.r#type.as_str(),
-            Self::SessionCreated(value) => value.r#type.as_str(),
-            Self::SessionAgentSelected(value) => value.r#type.as_str(),
-            Self::SessionModelSelected(value) => value.r#type.as_str(),
-            Self::SessionMoved(value) => value.r#type.as_str(),
-            Self::SessionRenamed(value) => value.r#type.as_str(),
-            Self::SessionMetadataUpdated(value) => value.r#type.as_str(),
-            Self::SessionPermissions(value) => value.r#type.as_str(),
-            Self::SessionViewed(value) => value.r#type.as_str(),
-            Self::SessionArchived(value) => value.r#type.as_str(),
-            Self::SessionUnarchived(value) => value.r#type.as_str(),
-            Self::SessionUsageUpdated(value) => value.r#type.as_str(),
-            Self::SessionDeleted(value) => value.r#type.as_str(),
-            Self::SessionForked(value) => value.r#type.as_str(),
-            Self::SessionInboxDelivered(value) => value.r#type.as_str(),
-            Self::SessionInboxEnqueued(value) => value.r#type.as_str(),
-            Self::SessionInboxCancelled(value) => value.r#type.as_str(),
-            Self::SessionInboxDeliveryChanged(value) => value.r#type.as_str(),
-            Self::SessionExecutionStarted(value) => value.r#type.as_str(),
-            Self::SessionExecutionSucceeded(value) => value.r#type.as_str(),
-            Self::SessionExecutionFailed(value) => value.r#type.as_str(),
-            Self::SessionExecutionInterrupted(value) => value.r#type.as_str(),
-            Self::SessionInstructionsUpdated(value) => value.r#type.as_str(),
-            Self::SessionSynthetic(value) => value.r#type.as_str(),
-            Self::SessionSkillActivated(value) => value.r#type.as_str(),
-            Self::SessionShellStarted(value) => value.r#type.as_str(),
-            Self::SessionShellEnded(value) => value.r#type.as_str(),
-            Self::SessionStepStarted(value) => value.r#type.as_str(),
-            Self::SessionStepFirstToken(value) => value.r#type.as_str(),
-            Self::SessionStepStreamed(value) => value.r#type.as_str(),
-            Self::SessionStepEnded(value) => value.r#type.as_str(),
-            Self::SessionStepFailed(value) => value.r#type.as_str(),
-            Self::SessionTextStarted(value) => value.r#type.as_str(),
-            Self::SessionTextDelta(value) => value.r#type.as_str(),
-            Self::SessionTextEnded(value) => value.r#type.as_str(),
-            Self::SessionReasoningStarted(value) => value.r#type.as_str(),
-            Self::SessionReasoningDelta(value) => value.r#type.as_str(),
-            Self::SessionReasoningEnded(value) => value.r#type.as_str(),
-            Self::SessionToolInputStarted(value) => value.r#type.as_str(),
-            Self::SessionToolInputDelta(value) => value.r#type.as_str(),
-            Self::SessionToolInputEnded(value) => value.r#type.as_str(),
-            Self::SessionToolCalled(value) => value.r#type.as_str(),
-            Self::SessionToolDurable(value) => value.r#type.as_str(),
-            Self::SessionToolProgress(value) => value.r#type.as_str(),
-            Self::SessionToolSuccess(value) => value.r#type.as_str(),
-            Self::SessionToolFailed(value) => value.r#type.as_str(),
-            Self::SessionRetryScheduled(value) => value.r#type.as_str(),
-            Self::SessionCompactionStarted(value) => value.r#type.as_str(),
-            Self::SessionCompactionDelta(value) => value.r#type.as_str(),
-            Self::SessionCompactionEnded(value) => value.r#type.as_str(),
-            Self::SessionCompactionFailed(value) => value.r#type.as_str(),
-            Self::SessionRevertStaged(value) => value.r#type.as_str(),
-            Self::SessionRevertCleared(value) => value.r#type.as_str(),
-            Self::SessionRevertCommitted(value) => value.r#type.as_str(),
-            Self::FilesystemChanged(value) => value.r#type.as_str(),
-            Self::ReferenceUpdated(value) => value.r#type.as_str(),
-            Self::PermissionAsked(value) => value.r#type.as_str(),
-            Self::PermissionReplied(value) => value.r#type.as_str(),
-            Self::PluginUpdated(value) => value.r#type.as_str(),
-            Self::ProjectUpdated(value) => value.r#type.as_str(),
-            Self::WorktreeUpdated(value) => value.r#type.as_str(),
-            Self::WorktreeResolved(value) => value.r#type.as_str(),
-            Self::CommandUpdated(value) => value.r#type.as_str(),
-            Self::ConfigUpdated(value) => value.r#type.as_str(),
-            Self::SkillUpdated(value) => value.r#type.as_str(),
-            Self::PtyCreated(value) => value.r#type.as_str(),
-            Self::PtyUpdated(value) => value.r#type.as_str(),
-            Self::PtyExited(value) => value.r#type.as_str(),
-            Self::PtyDeleted(value) => value.r#type.as_str(),
-            Self::PersistentPtyAdded(value) => value.r#type.as_str(),
-            Self::PersistentPtyRemoved(value) => value.r#type.as_str(),
-            Self::PersistentPtyUpdated(value) => value.r#type.as_str(),
-            Self::ShellCreated(value) => value.r#type.as_str(),
-            Self::ShellExited(value) => value.r#type.as_str(),
-            Self::ShellDeleted(value) => value.r#type.as_str(),
-            Self::ExperimentalJobUpdated(value) => value.r#type.as_str(),
-            Self::FormCreated(value) => value.r#type.as_str(),
-            Self::FormReplied(value) => value.r#type.as_str(),
-            Self::FormCancelled(value) => value.r#type.as_str(),
-            Self::WebsearchUpdated(value) => value.r#type.as_str(),
-            Self::ExperimentalPushUpdated(value) => value.r#type.as_str(),
-            Self::ArtifactUpdated(value) => value.r#type.as_str(),
-            Self::EnvSecretUpdated(value) => value.r#type.as_str(),
-            Self::SessionStatus(value) => value.r#type.as_str(),
-            Self::SessionIdle(value) => value.r#type.as_str(),
-            Self::TuiPromptAppend(value) => value.r#type.as_str(),
-            Self::TuiCommandExecute(value) => value.r#type.as_str(),
-            Self::TuiToastShow(value) => value.r#type.as_str(),
-            Self::TuiSessionSelect(value) => value.r#type.as_str(),
-            Self::InstallationUpdated(value) => value.r#type.as_str(),
-            Self::InstallationUpdateAvailable(value) => value.r#type.as_str(),
-            Self::VcsBranchUpdated(value) => value.r#type.as_str(),
-            Self::McpStatusChanged(value) => value.r#type.as_str(),
-            Self::McpResourcesChanged(value) => value.r#type.as_str(),
-            Self::ExperimentalMcpEvent(value) => value.r#type.as_str(),
-            Self::ExperimentalSpaceResync(value) => value.r#type.as_str(),
-            Self::ExperimentalSpaceUpdated(value) => value.r#type.as_str(),
-            Self::ExperimentalSpaceDeleted(value) => value.r#type.as_str(),
-            Self::Rpc(value) => value.r#type.as_str(),
-            Self::ServerConnected(value) => value.r#type.as_str(),
-            Self::Unknown(value) => value.get("type").and_then(serde_json::Value::as_str).unwrap_or_default(),
+        if raw.field("type").as_str() == Some("models-dev.refreshed") {
+            if let Ok(member) = raw.decode() {
+                return Ok(Self::Refreshed(member));
+            }
         }
-    }
-
-    /// The `id` field, also of an unknown member.
-    pub fn id(&self) -> &str {
-        match self {
-            Self::LocationShutdown(value) => value.id.as_str(),
-            Self::ModelsDevRefreshed(value) => value.id.as_str(),
-            Self::CredentialUpdated(value) => value.id.as_str(),
-            Self::CredentialSwitched(value) => value.id.as_str(),
-            Self::IntegrationUpdated(value) => value.id.as_str(),
-            Self::ProviderUpdated(value) => value.id.as_str(),
-            Self::ModelUpdated(value) => value.id.as_str(),
-            Self::AgentUpdated(value) => value.id.as_str(),
-            Self::SessionCreated(value) => value.id.as_str(),
-            Self::SessionAgentSelected(value) => value.id.as_str(),
-            Self::SessionModelSelected(value) => value.id.as_str(),
-            Self::SessionMoved(value) => value.id.as_str(),
-            Self::SessionRenamed(value) => value.id.as_str(),
-            Self::SessionMetadataUpdated(value) => value.id.as_str(),
-            Self::SessionPermissions(value) => value.id.as_str(),
-            Self::SessionViewed(value) => value.id.as_str(),
-            Self::SessionArchived(value) => value.id.as_str(),
-            Self::SessionUnarchived(value) => value.id.as_str(),
-            Self::SessionUsageUpdated(value) => value.id.as_str(),
-            Self::SessionDeleted(value) => value.id.as_str(),
-            Self::SessionForked(value) => value.id.as_str(),
-            Self::SessionInboxDelivered(value) => value.id.as_str(),
-            Self::SessionInboxEnqueued(value) => value.id.as_str(),
-            Self::SessionInboxCancelled(value) => value.id.as_str(),
-            Self::SessionInboxDeliveryChanged(value) => value.id.as_str(),
-            Self::SessionExecutionStarted(value) => value.id.as_str(),
-            Self::SessionExecutionSucceeded(value) => value.id.as_str(),
-            Self::SessionExecutionFailed(value) => value.id.as_str(),
-            Self::SessionExecutionInterrupted(value) => value.id.as_str(),
-            Self::SessionInstructionsUpdated(value) => value.id.as_str(),
-            Self::SessionSynthetic(value) => value.id.as_str(),
-            Self::SessionSkillActivated(value) => value.id.as_str(),
-            Self::SessionShellStarted(value) => value.id.as_str(),
-            Self::SessionShellEnded(value) => value.id.as_str(),
-            Self::SessionStepStarted(value) => value.id.as_str(),
-            Self::SessionStepFirstToken(value) => value.id.as_str(),
-            Self::SessionStepStreamed(value) => value.id.as_str(),
-            Self::SessionStepEnded(value) => value.id.as_str(),
-            Self::SessionStepFailed(value) => value.id.as_str(),
-            Self::SessionTextStarted(value) => value.id.as_str(),
-            Self::SessionTextDelta(value) => value.id.as_str(),
-            Self::SessionTextEnded(value) => value.id.as_str(),
-            Self::SessionReasoningStarted(value) => value.id.as_str(),
-            Self::SessionReasoningDelta(value) => value.id.as_str(),
-            Self::SessionReasoningEnded(value) => value.id.as_str(),
-            Self::SessionToolInputStarted(value) => value.id.as_str(),
-            Self::SessionToolInputDelta(value) => value.id.as_str(),
-            Self::SessionToolInputEnded(value) => value.id.as_str(),
-            Self::SessionToolCalled(value) => value.id.as_str(),
-            Self::SessionToolDurable(value) => value.id.as_str(),
-            Self::SessionToolProgress(value) => value.id.as_str(),
-            Self::SessionToolSuccess(value) => value.id.as_str(),
-            Self::SessionToolFailed(value) => value.id.as_str(),
-            Self::SessionRetryScheduled(value) => value.id.as_str(),
-            Self::SessionCompactionStarted(value) => value.id.as_str(),
-            Self::SessionCompactionDelta(value) => value.id.as_str(),
-            Self::SessionCompactionEnded(value) => value.id.as_str(),
-            Self::SessionCompactionFailed(value) => value.id.as_str(),
-            Self::SessionRevertStaged(value) => value.id.as_str(),
-            Self::SessionRevertCleared(value) => value.id.as_str(),
-            Self::SessionRevertCommitted(value) => value.id.as_str(),
-            Self::FilesystemChanged(value) => value.id.as_str(),
-            Self::ReferenceUpdated(value) => value.id.as_str(),
-            Self::PermissionAsked(value) => value.id.as_str(),
-            Self::PermissionReplied(value) => value.id.as_str(),
-            Self::PluginUpdated(value) => value.id.as_str(),
-            Self::ProjectUpdated(value) => value.id.as_str(),
-            Self::WorktreeUpdated(value) => value.id.as_str(),
-            Self::WorktreeResolved(value) => value.id.as_str(),
-            Self::CommandUpdated(value) => value.id.as_str(),
-            Self::ConfigUpdated(value) => value.id.as_str(),
-            Self::SkillUpdated(value) => value.id.as_str(),
-            Self::PtyCreated(value) => value.id.as_str(),
-            Self::PtyUpdated(value) => value.id.as_str(),
-            Self::PtyExited(value) => value.id.as_str(),
-            Self::PtyDeleted(value) => value.id.as_str(),
-            Self::PersistentPtyAdded(value) => value.id.as_str(),
-            Self::PersistentPtyRemoved(value) => value.id.as_str(),
-            Self::PersistentPtyUpdated(value) => value.id.as_str(),
-            Self::ShellCreated(value) => value.id.as_str(),
-            Self::ShellExited(value) => value.id.as_str(),
-            Self::ShellDeleted(value) => value.id.as_str(),
-            Self::ExperimentalJobUpdated(value) => value.id.as_str(),
-            Self::FormCreated(value) => value.id.as_str(),
-            Self::FormReplied(value) => value.id.as_str(),
-            Self::FormCancelled(value) => value.id.as_str(),
-            Self::WebsearchUpdated(value) => value.id.as_str(),
-            Self::ExperimentalPushUpdated(value) => value.id.as_str(),
-            Self::ArtifactUpdated(value) => value.id.as_str(),
-            Self::EnvSecretUpdated(value) => value.id.as_str(),
-            Self::SessionStatus(value) => value.id.as_str(),
-            Self::SessionIdle(value) => value.id.as_str(),
-            Self::TuiPromptAppend(value) => value.id.as_str(),
-            Self::TuiCommandExecute(value) => value.id.as_str(),
-            Self::TuiToastShow(value) => value.id.as_str(),
-            Self::TuiSessionSelect(value) => value.id.as_str(),
-            Self::InstallationUpdated(value) => value.id.as_str(),
-            Self::InstallationUpdateAvailable(value) => value.id.as_str(),
-            Self::VcsBranchUpdated(value) => value.id.as_str(),
-            Self::McpStatusChanged(value) => value.id.as_str(),
-            Self::McpResourcesChanged(value) => value.id.as_str(),
-            Self::ExperimentalMcpEvent(value) => value.id.as_str(),
-            Self::ExperimentalSpaceResync(value) => value.id.as_str(),
-            Self::ExperimentalSpaceUpdated(value) => value.id.as_str(),
-            Self::ExperimentalSpaceDeleted(value) => value.id.as_str(),
-            Self::Rpc(value) => value.id.as_str(),
-            Self::ServerConnected(value) => value.id.as_str(),
-            Self::Unknown(value) => value.get("id").and_then(serde_json::Value::as_str).unwrap_or_default(),
+        if raw.field("type").as_str() == Some("credential.updated") {
+            if let Ok(member) = raw.decode() {
+                return Ok(Self::Updated(member));
+            }
         }
-    }
-
-    /// The `created` field, of the members that have it.
-    pub fn created(&self) -> Option<f64> {
-        match self {
-            Self::LocationShutdown(value) => Some(value.created),
-            Self::ModelsDevRefreshed(value) => Some(value.created),
-            Self::CredentialUpdated(value) => Some(value.created),
-            Self::CredentialSwitched(value) => Some(value.created),
-            Self::IntegrationUpdated(value) => Some(value.created),
-            Self::ProviderUpdated(value) => Some(value.created),
-            Self::ModelUpdated(value) => Some(value.created),
-            Self::AgentUpdated(value) => Some(value.created),
-            Self::SessionCreated(value) => Some(value.created),
-            Self::SessionAgentSelected(value) => Some(value.created),
-            Self::SessionModelSelected(value) => Some(value.created),
-            Self::SessionMoved(value) => Some(value.created),
-            Self::SessionRenamed(value) => Some(value.created),
-            Self::SessionMetadataUpdated(value) => Some(value.created),
-            Self::SessionPermissions(value) => Some(value.created),
-            Self::SessionViewed(value) => Some(value.created),
-            Self::SessionArchived(value) => Some(value.created),
-            Self::SessionUnarchived(value) => Some(value.created),
-            Self::SessionUsageUpdated(value) => Some(value.created),
-            Self::SessionDeleted(value) => Some(value.created),
-            Self::SessionForked(value) => Some(value.created),
-            Self::SessionInboxDelivered(value) => Some(value.created),
-            Self::SessionInboxEnqueued(value) => Some(value.created),
-            Self::SessionInboxCancelled(value) => Some(value.created),
-            Self::SessionInboxDeliveryChanged(value) => Some(value.created),
-            Self::SessionExecutionStarted(value) => Some(value.created),
-            Self::SessionExecutionSucceeded(value) => Some(value.created),
-            Self::SessionExecutionFailed(value) => Some(value.created),
-            Self::SessionExecutionInterrupted(value) => Some(value.created),
-            Self::SessionInstructionsUpdated(value) => Some(value.created),
-            Self::SessionSynthetic(value) => Some(value.created),
-            Self::SessionSkillActivated(value) => Some(value.created),
-            Self::SessionShellStarted(value) => Some(value.created),
-            Self::SessionShellEnded(value) => Some(value.created),
-            Self::SessionStepStarted(value) => Some(value.created),
-            Self::SessionStepFirstToken(value) => Some(value.created),
-            Self::SessionStepStreamed(value) => Some(value.created),
-            Self::SessionStepEnded(value) => Some(value.created),
-            Self::SessionStepFailed(value) => Some(value.created),
-            Self::SessionTextStarted(value) => Some(value.created),
-            Self::SessionTextDelta(value) => Some(value.created),
-            Self::SessionTextEnded(value) => Some(value.created),
-            Self::SessionReasoningStarted(value) => Some(value.created),
-            Self::SessionReasoningDelta(value) => Some(value.created),
-            Self::SessionReasoningEnded(value) => Some(value.created),
-            Self::SessionToolInputStarted(value) => Some(value.created),
-            Self::SessionToolInputDelta(value) => Some(value.created),
-            Self::SessionToolInputEnded(value) => Some(value.created),
-            Self::SessionToolCalled(value) => Some(value.created),
-            Self::SessionToolDurable(value) => Some(value.created),
-            Self::SessionToolProgress(value) => Some(value.created),
-            Self::SessionToolSuccess(value) => Some(value.created),
-            Self::SessionToolFailed(value) => Some(value.created),
-            Self::SessionRetryScheduled(value) => Some(value.created),
-            Self::SessionCompactionStarted(value) => Some(value.created),
-            Self::SessionCompactionDelta(value) => Some(value.created),
-            Self::SessionCompactionEnded(value) => Some(value.created),
-            Self::SessionCompactionFailed(value) => Some(value.created),
-            Self::SessionRevertStaged(value) => Some(value.created),
-            Self::SessionRevertCleared(value) => Some(value.created),
-            Self::SessionRevertCommitted(value) => Some(value.created),
-            Self::FilesystemChanged(value) => Some(value.created),
-            Self::ReferenceUpdated(value) => Some(value.created),
-            Self::PermissionAsked(value) => Some(value.created),
-            Self::PermissionReplied(value) => Some(value.created),
-            Self::PluginUpdated(value) => Some(value.created),
-            Self::ProjectUpdated(value) => Some(value.created),
-            Self::WorktreeUpdated(value) => Some(value.created),
-            Self::WorktreeResolved(value) => Some(value.created),
-            Self::CommandUpdated(value) => Some(value.created),
-            Self::ConfigUpdated(value) => Some(value.created),
-            Self::SkillUpdated(value) => Some(value.created),
-            Self::PtyCreated(value) => Some(value.created),
-            Self::PtyUpdated(value) => Some(value.created),
-            Self::PtyExited(value) => Some(value.created),
-            Self::PtyDeleted(value) => Some(value.created),
-            Self::PersistentPtyAdded(value) => Some(value.created),
-            Self::PersistentPtyRemoved(value) => Some(value.created),
-            Self::PersistentPtyUpdated(value) => Some(value.created),
-            Self::ShellCreated(value) => Some(value.created),
-            Self::ShellExited(value) => Some(value.created),
-            Self::ShellDeleted(value) => Some(value.created),
-            Self::ExperimentalJobUpdated(value) => Some(value.created),
-            Self::FormCreated(value) => Some(value.created),
-            Self::FormReplied(value) => Some(value.created),
-            Self::FormCancelled(value) => Some(value.created),
-            Self::WebsearchUpdated(value) => Some(value.created),
-            Self::ExperimentalPushUpdated(value) => Some(value.created),
-            Self::ArtifactUpdated(value) => Some(value.created),
-            Self::EnvSecretUpdated(value) => Some(value.created),
-            Self::SessionStatus(value) => Some(value.created),
-            Self::SessionIdle(value) => Some(value.created),
-            Self::TuiPromptAppend(value) => Some(value.created),
-            Self::TuiCommandExecute(value) => Some(value.created),
-            Self::TuiToastShow(value) => Some(value.created),
-            Self::TuiSessionSelect(value) => Some(value.created),
-            Self::InstallationUpdated(value) => Some(value.created),
-            Self::InstallationUpdateAvailable(value) => Some(value.created),
-            Self::VcsBranchUpdated(value) => Some(value.created),
-            Self::McpStatusChanged(value) => Some(value.created),
-            Self::McpResourcesChanged(value) => Some(value.created),
-            Self::ExperimentalMcpEvent(value) => Some(value.created),
-            Self::ExperimentalSpaceResync(value) => Some(value.created),
-            Self::ExperimentalSpaceUpdated(value) => Some(value.created),
-            Self::ExperimentalSpaceDeleted(value) => Some(value.created),
-            Self::Rpc(value) => Some(value.created),
-            Self::ServerConnected(_) | Self::Unknown(_) => None,
+        if raw.field("type").as_str() == Some("credential.switched") {
+            if let Ok(member) = raw.decode() {
+                return Ok(Self::Switched(member));
+            }
         }
-    }
-
-    /// The `metadata` field, of the members that have it.
-    pub fn metadata(&self) -> Option<&IndexMap<String, serde_json::Value>> {
-        match self {
-            Self::LocationShutdown(value) => value.metadata.as_ref(),
-            Self::ModelsDevRefreshed(value) => value.metadata.as_ref(),
-            Self::CredentialUpdated(value) => value.metadata.as_ref(),
-            Self::CredentialSwitched(value) => value.metadata.as_ref(),
-            Self::IntegrationUpdated(value) => value.metadata.as_ref(),
-            Self::ProviderUpdated(value) => value.metadata.as_ref(),
-            Self::ModelUpdated(value) => value.metadata.as_ref(),
-            Self::AgentUpdated(value) => value.metadata.as_ref(),
-            Self::SessionCreated(value) => value.metadata.as_ref(),
-            Self::SessionAgentSelected(value) => value.metadata.as_ref(),
-            Self::SessionModelSelected(value) => value.metadata.as_ref(),
-            Self::SessionMoved(value) => value.metadata.as_ref(),
-            Self::SessionRenamed(value) => value.metadata.as_ref(),
-            Self::SessionMetadataUpdated(value) => value.metadata.as_ref(),
-            Self::SessionPermissions(value) => value.metadata.as_ref(),
-            Self::SessionViewed(value) => value.metadata.as_ref(),
-            Self::SessionArchived(value) => value.metadata.as_ref(),
-            Self::SessionUnarchived(value) => value.metadata.as_ref(),
-            Self::SessionUsageUpdated(value) => value.metadata.as_ref(),
-            Self::SessionDeleted(value) => value.metadata.as_ref(),
-            Self::SessionForked(value) => value.metadata.as_ref(),
-            Self::SessionInboxDelivered(value) => value.metadata.as_ref(),
-            Self::SessionInboxEnqueued(value) => value.metadata.as_ref(),
-            Self::SessionInboxCancelled(value) => value.metadata.as_ref(),
-            Self::SessionInboxDeliveryChanged(value) => value.metadata.as_ref(),
-            Self::SessionExecutionStarted(value) => value.metadata.as_ref(),
-            Self::SessionExecutionSucceeded(value) => value.metadata.as_ref(),
-            Self::SessionExecutionFailed(value) => value.metadata.as_ref(),
-            Self::SessionExecutionInterrupted(value) => value.metadata.as_ref(),
-            Self::SessionInstructionsUpdated(value) => value.metadata.as_ref(),
-            Self::SessionSynthetic(value) => value.metadata.as_ref(),
-            Self::SessionSkillActivated(value) => value.metadata.as_ref(),
-            Self::SessionShellStarted(value) => value.metadata.as_ref(),
-            Self::SessionShellEnded(value) => value.metadata.as_ref(),
-            Self::SessionStepStarted(value) => value.metadata.as_ref(),
-            Self::SessionStepFirstToken(value) => value.metadata.as_ref(),
-            Self::SessionStepStreamed(value) => value.metadata.as_ref(),
-            Self::SessionStepEnded(value) => value.metadata.as_ref(),
-            Self::SessionStepFailed(value) => value.metadata.as_ref(),
-            Self::SessionTextStarted(value) => value.metadata.as_ref(),
-            Self::SessionTextDelta(value) => value.metadata.as_ref(),
-            Self::SessionTextEnded(value) => value.metadata.as_ref(),
-            Self::SessionReasoningStarted(value) => value.metadata.as_ref(),
-            Self::SessionReasoningDelta(value) => value.metadata.as_ref(),
-            Self::SessionReasoningEnded(value) => value.metadata.as_ref(),
-            Self::SessionToolInputStarted(value) => value.metadata.as_ref(),
-            Self::SessionToolInputDelta(value) => value.metadata.as_ref(),
-            Self::SessionToolInputEnded(value) => value.metadata.as_ref(),
-            Self::SessionToolCalled(value) => value.metadata.as_ref(),
-            Self::SessionToolDurable(value) => value.metadata.as_ref(),
-            Self::SessionToolProgress(value) => value.metadata.as_ref(),
-            Self::SessionToolSuccess(value) => value.metadata.as_ref(),
-            Self::SessionToolFailed(value) => value.metadata.as_ref(),
-            Self::SessionRetryScheduled(value) => value.metadata.as_ref(),
-            Self::SessionCompactionStarted(value) => value.metadata.as_ref(),
-            Self::SessionCompactionDelta(value) => value.metadata.as_ref(),
-            Self::SessionCompactionEnded(value) => value.metadata.as_ref(),
-            Self::SessionCompactionFailed(value) => value.metadata.as_ref(),
-            Self::SessionRevertStaged(value) => value.metadata.as_ref(),
-            Self::SessionRevertCleared(value) => value.metadata.as_ref(),
-            Self::SessionRevertCommitted(value) => value.metadata.as_ref(),
-            Self::FilesystemChanged(value) => value.metadata.as_ref(),
-            Self::ReferenceUpdated(value) => value.metadata.as_ref(),
-            Self::PermissionAsked(value) => value.metadata.as_ref(),
-            Self::PermissionReplied(value) => value.metadata.as_ref(),
-            Self::PluginUpdated(value) => value.metadata.as_ref(),
-            Self::ProjectUpdated(value) => value.metadata.as_ref(),
-            Self::WorktreeUpdated(value) => value.metadata.as_ref(),
-            Self::WorktreeResolved(value) => value.metadata.as_ref(),
-            Self::CommandUpdated(value) => value.metadata.as_ref(),
-            Self::ConfigUpdated(value) => value.metadata.as_ref(),
-            Self::SkillUpdated(value) => value.metadata.as_ref(),
-            Self::PtyCreated(value) => value.metadata.as_ref(),
-            Self::PtyUpdated(value) => value.metadata.as_ref(),
-            Self::PtyExited(value) => value.metadata.as_ref(),
-            Self::PtyDeleted(value) => value.metadata.as_ref(),
-            Self::PersistentPtyAdded(value) => value.metadata.as_ref(),
-            Self::PersistentPtyRemoved(value) => value.metadata.as_ref(),
-            Self::PersistentPtyUpdated(value) => value.metadata.as_ref(),
-            Self::ShellCreated(value) => value.metadata.as_ref(),
-            Self::ShellExited(value) => value.metadata.as_ref(),
-            Self::ShellDeleted(value) => value.metadata.as_ref(),
-            Self::ExperimentalJobUpdated(value) => value.metadata.as_ref(),
-            Self::FormCreated(value) => value.metadata.as_ref(),
-            Self::FormReplied(value) => value.metadata.as_ref(),
-            Self::FormCancelled(value) => value.metadata.as_ref(),
-            Self::WebsearchUpdated(value) => value.metadata.as_ref(),
-            Self::ExperimentalPushUpdated(value) => value.metadata.as_ref(),
-            Self::ArtifactUpdated(value) => value.metadata.as_ref(),
-            Self::EnvSecretUpdated(value) => value.metadata.as_ref(),
-            Self::SessionStatus(value) => value.metadata.as_ref(),
-            Self::SessionIdle(value) => value.metadata.as_ref(),
-            Self::TuiPromptAppend(value) => value.metadata.as_ref(),
-            Self::TuiCommandExecute(value) => value.metadata.as_ref(),
-            Self::TuiToastShow(value) => value.metadata.as_ref(),
-            Self::TuiSessionSelect(value) => value.metadata.as_ref(),
-            Self::InstallationUpdated(value) => value.metadata.as_ref(),
-            Self::InstallationUpdateAvailable(value) => value.metadata.as_ref(),
-            Self::VcsBranchUpdated(value) => value.metadata.as_ref(),
-            Self::McpStatusChanged(value) => value.metadata.as_ref(),
-            Self::McpResourcesChanged(value) => value.metadata.as_ref(),
-            Self::ExperimentalMcpEvent(value) => value.metadata.as_ref(),
-            Self::ExperimentalSpaceResync(value) => value.metadata.as_ref(),
-            Self::ExperimentalSpaceUpdated(value) => value.metadata.as_ref(),
-            Self::ExperimentalSpaceDeleted(value) => value.metadata.as_ref(),
-            Self::Rpc(value) => value.metadata.as_ref(),
-            Self::ServerConnected(value) => value.metadata.as_ref(),
-            Self::Unknown(_) => None,
+        if raw.field("type").as_str() == Some("integration.updated") {
+            if let Ok(member) = raw.decode() {
+                return Ok(Self::Updated2(member));
+            }
         }
-    }
-
-    /// The `durable.aggregateID` field, of the members that have it.
-    pub fn durable_aggregate_id(&self) -> Option<&str> {
-        match self {
-            Self::SessionCreated(value) => Some(value.durable.aggregate_id.as_str()),
-            Self::SessionAgentSelected(value) => Some(value.durable.aggregate_id.as_str()),
-            Self::SessionModelSelected(value) => Some(value.durable.aggregate_id.as_str()),
-            Self::SessionMoved(value) => Some(value.durable.aggregate_id.as_str()),
-            Self::SessionRenamed(value) => Some(value.durable.aggregate_id.as_str()),
-            Self::SessionMetadataUpdated(value) => Some(value.durable.aggregate_id.as_str()),
-            Self::SessionPermissions(value) => Some(value.durable.aggregate_id.as_str()),
-            Self::SessionViewed(value) => Some(value.durable.aggregate_id.as_str()),
-            Self::SessionArchived(value) => Some(value.durable.aggregate_id.as_str()),
-            Self::SessionUnarchived(value) => Some(value.durable.aggregate_id.as_str()),
-            Self::SessionDeleted(value) => Some(value.durable.aggregate_id.as_str()),
-            Self::SessionForked(value) => Some(value.durable.aggregate_id.as_str()),
-            Self::SessionInboxDelivered(value) => Some(value.durable.aggregate_id.as_str()),
-            Self::SessionInboxEnqueued(value) => Some(value.durable.aggregate_id.as_str()),
-            Self::SessionInboxCancelled(value) => Some(value.durable.aggregate_id.as_str()),
-            Self::SessionInboxDeliveryChanged(value) => Some(value.durable.aggregate_id.as_str()),
-            Self::SessionExecutionStarted(value) => Some(value.durable.aggregate_id.as_str()),
-            Self::SessionExecutionSucceeded(value) => Some(value.durable.aggregate_id.as_str()),
-            Self::SessionExecutionFailed(value) => Some(value.durable.aggregate_id.as_str()),
-            Self::SessionExecutionInterrupted(value) => Some(value.durable.aggregate_id.as_str()),
-            Self::SessionInstructionsUpdated(value) => Some(value.durable.aggregate_id.as_str()),
-            Self::SessionSynthetic(value) => Some(value.durable.aggregate_id.as_str()),
-            Self::SessionSkillActivated(value) => Some(value.durable.aggregate_id.as_str()),
-            Self::SessionShellStarted(value) => Some(value.durable.aggregate_id.as_str()),
-            Self::SessionShellEnded(value) => Some(value.durable.aggregate_id.as_str()),
-            Self::SessionStepStarted(value) => Some(value.durable.aggregate_id.as_str()),
-            Self::SessionStepFirstToken(value) => Some(value.durable.aggregate_id.as_str()),
-            Self::SessionStepStreamed(value) => Some(value.durable.aggregate_id.as_str()),
-            Self::SessionStepEnded(value) => Some(value.durable.aggregate_id.as_str()),
-            Self::SessionStepFailed(value) => Some(value.durable.aggregate_id.as_str()),
-            Self::SessionTextStarted(value) => Some(value.durable.aggregate_id.as_str()),
-            Self::SessionTextEnded(value) => Some(value.durable.aggregate_id.as_str()),
-            Self::SessionReasoningStarted(value) => Some(value.durable.aggregate_id.as_str()),
-            Self::SessionReasoningEnded(value) => Some(value.durable.aggregate_id.as_str()),
-            Self::SessionToolInputStarted(value) => Some(value.durable.aggregate_id.as_str()),
-            Self::SessionToolInputEnded(value) => Some(value.durable.aggregate_id.as_str()),
-            Self::SessionToolCalled(value) => Some(value.durable.aggregate_id.as_str()),
-            Self::SessionToolDurable(value) => Some(value.durable.aggregate_id.as_str()),
-            Self::SessionToolSuccess(value) => Some(value.durable.aggregate_id.as_str()),
-            Self::SessionToolFailed(value) => Some(value.durable.aggregate_id.as_str()),
-            Self::SessionRetryScheduled(value) => Some(value.durable.aggregate_id.as_str()),
-            Self::SessionCompactionStarted(value) => Some(value.durable.aggregate_id.as_str()),
-            Self::SessionCompactionEnded(value) => Some(value.durable.aggregate_id.as_str()),
-            Self::SessionCompactionFailed(value) => Some(value.durable.aggregate_id.as_str()),
-            Self::SessionRevertStaged(value) => Some(value.durable.aggregate_id.as_str()),
-            Self::SessionRevertCleared(value) => Some(value.durable.aggregate_id.as_str()),
-            Self::SessionRevertCommitted(value) => Some(value.durable.aggregate_id.as_str()),
-            Self::WorktreeResolved(value) => Some(value.durable.aggregate_id.as_str()),
-            Self::LocationShutdown(_)
-            | Self::ModelsDevRefreshed(_)
-            | Self::CredentialUpdated(_)
-            | Self::CredentialSwitched(_)
-            | Self::IntegrationUpdated(_)
-            | Self::ProviderUpdated(_)
-            | Self::ModelUpdated(_)
-            | Self::AgentUpdated(_)
-            | Self::SessionUsageUpdated(_)
-            | Self::SessionTextDelta(_)
-            | Self::SessionReasoningDelta(_)
-            | Self::SessionToolInputDelta(_)
-            | Self::SessionToolProgress(_)
-            | Self::SessionCompactionDelta(_)
-            | Self::FilesystemChanged(_)
-            | Self::ReferenceUpdated(_)
-            | Self::PermissionAsked(_)
-            | Self::PermissionReplied(_)
-            | Self::PluginUpdated(_)
-            | Self::ProjectUpdated(_)
-            | Self::WorktreeUpdated(_)
-            | Self::CommandUpdated(_)
-            | Self::ConfigUpdated(_)
-            | Self::SkillUpdated(_)
-            | Self::PtyCreated(_)
-            | Self::PtyUpdated(_)
-            | Self::PtyExited(_)
-            | Self::PtyDeleted(_)
-            | Self::PersistentPtyAdded(_)
-            | Self::PersistentPtyRemoved(_)
-            | Self::PersistentPtyUpdated(_)
-            | Self::ShellCreated(_)
-            | Self::ShellExited(_)
-            | Self::ShellDeleted(_)
-            | Self::ExperimentalJobUpdated(_)
-            | Self::FormCreated(_)
-            | Self::FormReplied(_)
-            | Self::FormCancelled(_)
-            | Self::WebsearchUpdated(_)
-            | Self::ExperimentalPushUpdated(_)
-            | Self::ArtifactUpdated(_)
-            | Self::EnvSecretUpdated(_)
-            | Self::SessionStatus(_)
-            | Self::SessionIdle(_)
-            | Self::TuiPromptAppend(_)
-            | Self::TuiCommandExecute(_)
-            | Self::TuiToastShow(_)
-            | Self::TuiSessionSelect(_)
-            | Self::InstallationUpdated(_)
-            | Self::InstallationUpdateAvailable(_)
-            | Self::VcsBranchUpdated(_)
-            | Self::McpStatusChanged(_)
-            | Self::McpResourcesChanged(_)
-            | Self::ExperimentalMcpEvent(_)
-            | Self::ExperimentalSpaceResync(_)
-            | Self::ExperimentalSpaceUpdated(_)
-            | Self::ExperimentalSpaceDeleted(_)
-            | Self::Rpc(_)
-            | Self::ServerConnected(_)
-            | Self::Unknown(_) => None,
+        if raw.field("type").as_str() == Some("provider.updated") {
+            if let Ok(member) = raw.decode() {
+                return Ok(Self::Updated3(member));
+            }
         }
-    }
-
-    /// The `durable.seq` field, of the members that have it.
-    pub fn durable_seq(&self) -> Option<EventSeq> {
-        match self {
-            Self::SessionCreated(value) => Some(value.durable.seq),
-            Self::SessionAgentSelected(value) => Some(value.durable.seq),
-            Self::SessionModelSelected(value) => Some(value.durable.seq),
-            Self::SessionMoved(value) => Some(value.durable.seq),
-            Self::SessionRenamed(value) => Some(value.durable.seq),
-            Self::SessionMetadataUpdated(value) => Some(value.durable.seq),
-            Self::SessionPermissions(value) => Some(value.durable.seq),
-            Self::SessionViewed(value) => Some(value.durable.seq),
-            Self::SessionArchived(value) => Some(value.durable.seq),
-            Self::SessionUnarchived(value) => Some(value.durable.seq),
-            Self::SessionDeleted(value) => Some(value.durable.seq),
-            Self::SessionForked(value) => Some(value.durable.seq),
-            Self::SessionInboxDelivered(value) => Some(value.durable.seq),
-            Self::SessionInboxEnqueued(value) => Some(value.durable.seq),
-            Self::SessionInboxCancelled(value) => Some(value.durable.seq),
-            Self::SessionInboxDeliveryChanged(value) => Some(value.durable.seq),
-            Self::SessionExecutionStarted(value) => Some(value.durable.seq),
-            Self::SessionExecutionSucceeded(value) => Some(value.durable.seq),
-            Self::SessionExecutionFailed(value) => Some(value.durable.seq),
-            Self::SessionExecutionInterrupted(value) => Some(value.durable.seq),
-            Self::SessionInstructionsUpdated(value) => Some(value.durable.seq),
-            Self::SessionSynthetic(value) => Some(value.durable.seq),
-            Self::SessionSkillActivated(value) => Some(value.durable.seq),
-            Self::SessionShellStarted(value) => Some(value.durable.seq),
-            Self::SessionShellEnded(value) => Some(value.durable.seq),
-            Self::SessionStepStarted(value) => Some(value.durable.seq),
-            Self::SessionStepFirstToken(value) => Some(value.durable.seq),
-            Self::SessionStepStreamed(value) => Some(value.durable.seq),
-            Self::SessionStepEnded(value) => Some(value.durable.seq),
-            Self::SessionStepFailed(value) => Some(value.durable.seq),
-            Self::SessionTextStarted(value) => Some(value.durable.seq),
-            Self::SessionTextEnded(value) => Some(value.durable.seq),
-            Self::SessionReasoningStarted(value) => Some(value.durable.seq),
-            Self::SessionReasoningEnded(value) => Some(value.durable.seq),
-            Self::SessionToolInputStarted(value) => Some(value.durable.seq),
-            Self::SessionToolInputEnded(value) => Some(value.durable.seq),
-            Self::SessionToolCalled(value) => Some(value.durable.seq),
-            Self::SessionToolDurable(value) => Some(value.durable.seq),
-            Self::SessionToolSuccess(value) => Some(value.durable.seq),
-            Self::SessionToolFailed(value) => Some(value.durable.seq),
-            Self::SessionRetryScheduled(value) => Some(value.durable.seq),
-            Self::SessionCompactionStarted(value) => Some(value.durable.seq),
-            Self::SessionCompactionEnded(value) => Some(value.durable.seq),
-            Self::SessionCompactionFailed(value) => Some(value.durable.seq),
-            Self::SessionRevertStaged(value) => Some(value.durable.seq),
-            Self::SessionRevertCleared(value) => Some(value.durable.seq),
-            Self::SessionRevertCommitted(value) => Some(value.durable.seq),
-            Self::WorktreeResolved(value) => Some(value.durable.seq),
-            Self::LocationShutdown(_)
-            | Self::ModelsDevRefreshed(_)
-            | Self::CredentialUpdated(_)
-            | Self::CredentialSwitched(_)
-            | Self::IntegrationUpdated(_)
-            | Self::ProviderUpdated(_)
-            | Self::ModelUpdated(_)
-            | Self::AgentUpdated(_)
-            | Self::SessionUsageUpdated(_)
-            | Self::SessionTextDelta(_)
-            | Self::SessionReasoningDelta(_)
-            | Self::SessionToolInputDelta(_)
-            | Self::SessionToolProgress(_)
-            | Self::SessionCompactionDelta(_)
-            | Self::FilesystemChanged(_)
-            | Self::ReferenceUpdated(_)
-            | Self::PermissionAsked(_)
-            | Self::PermissionReplied(_)
-            | Self::PluginUpdated(_)
-            | Self::ProjectUpdated(_)
-            | Self::WorktreeUpdated(_)
-            | Self::CommandUpdated(_)
-            | Self::ConfigUpdated(_)
-            | Self::SkillUpdated(_)
-            | Self::PtyCreated(_)
-            | Self::PtyUpdated(_)
-            | Self::PtyExited(_)
-            | Self::PtyDeleted(_)
-            | Self::PersistentPtyAdded(_)
-            | Self::PersistentPtyRemoved(_)
-            | Self::PersistentPtyUpdated(_)
-            | Self::ShellCreated(_)
-            | Self::ShellExited(_)
-            | Self::ShellDeleted(_)
-            | Self::ExperimentalJobUpdated(_)
-            | Self::FormCreated(_)
-            | Self::FormReplied(_)
-            | Self::FormCancelled(_)
-            | Self::WebsearchUpdated(_)
-            | Self::ExperimentalPushUpdated(_)
-            | Self::ArtifactUpdated(_)
-            | Self::EnvSecretUpdated(_)
-            | Self::SessionStatus(_)
-            | Self::SessionIdle(_)
-            | Self::TuiPromptAppend(_)
-            | Self::TuiCommandExecute(_)
-            | Self::TuiToastShow(_)
-            | Self::TuiSessionSelect(_)
-            | Self::InstallationUpdated(_)
-            | Self::InstallationUpdateAvailable(_)
-            | Self::VcsBranchUpdated(_)
-            | Self::McpStatusChanged(_)
-            | Self::McpResourcesChanged(_)
-            | Self::ExperimentalMcpEvent(_)
-            | Self::ExperimentalSpaceResync(_)
-            | Self::ExperimentalSpaceUpdated(_)
-            | Self::ExperimentalSpaceDeleted(_)
-            | Self::Rpc(_)
-            | Self::ServerConnected(_)
-            | Self::Unknown(_) => None,
+        if raw.field("type").as_str() == Some("model.updated") {
+            if let Ok(member) = raw.decode() {
+                return Ok(Self::Updated4(member));
+            }
         }
-    }
-
-    /// The `durable.version` field, of the members that have it.
-    pub fn durable_version(&self) -> Option<i64> {
-        match self {
-            Self::SessionCreated(value) => Some(value.durable.version),
-            Self::SessionAgentSelected(value) => Some(value.durable.version),
-            Self::SessionModelSelected(value) => Some(value.durable.version),
-            Self::SessionMoved(value) => Some(value.durable.version),
-            Self::SessionRenamed(value) => Some(value.durable.version),
-            Self::SessionMetadataUpdated(value) => Some(value.durable.version),
-            Self::SessionPermissions(value) => Some(value.durable.version),
-            Self::SessionViewed(value) => Some(value.durable.version),
-            Self::SessionArchived(value) => Some(value.durable.version),
-            Self::SessionUnarchived(value) => Some(value.durable.version),
-            Self::SessionDeleted(value) => Some(value.durable.version),
-            Self::SessionForked(value) => Some(value.durable.version),
-            Self::SessionInboxDelivered(value) => Some(value.durable.version),
-            Self::SessionInboxEnqueued(value) => Some(value.durable.version),
-            Self::SessionInboxCancelled(value) => Some(value.durable.version),
-            Self::SessionInboxDeliveryChanged(value) => Some(value.durable.version),
-            Self::SessionExecutionStarted(value) => Some(value.durable.version),
-            Self::SessionExecutionSucceeded(value) => Some(value.durable.version),
-            Self::SessionExecutionFailed(value) => Some(value.durable.version),
-            Self::SessionExecutionInterrupted(value) => Some(value.durable.version),
-            Self::SessionInstructionsUpdated(value) => Some(value.durable.version),
-            Self::SessionSynthetic(value) => Some(value.durable.version),
-            Self::SessionSkillActivated(value) => Some(value.durable.version),
-            Self::SessionShellStarted(value) => Some(value.durable.version),
-            Self::SessionShellEnded(value) => Some(value.durable.version),
-            Self::SessionStepStarted(value) => Some(value.durable.version),
-            Self::SessionStepFirstToken(value) => Some(value.durable.version),
-            Self::SessionStepStreamed(value) => Some(value.durable.version),
-            Self::SessionStepEnded(value) => Some(value.durable.version),
-            Self::SessionStepFailed(value) => Some(value.durable.version),
-            Self::SessionTextStarted(value) => Some(value.durable.version),
-            Self::SessionTextEnded(value) => Some(value.durable.version),
-            Self::SessionReasoningStarted(value) => Some(value.durable.version),
-            Self::SessionReasoningEnded(value) => Some(value.durable.version),
-            Self::SessionToolInputStarted(value) => Some(value.durable.version),
-            Self::SessionToolInputEnded(value) => Some(value.durable.version),
-            Self::SessionToolCalled(value) => Some(value.durable.version),
-            Self::SessionToolDurable(value) => Some(value.durable.version),
-            Self::SessionToolSuccess(value) => Some(value.durable.version),
-            Self::SessionToolFailed(value) => Some(value.durable.version),
-            Self::SessionRetryScheduled(value) => Some(value.durable.version),
-            Self::SessionCompactionStarted(value) => Some(value.durable.version),
-            Self::SessionCompactionEnded(value) => Some(value.durable.version),
-            Self::SessionCompactionFailed(value) => Some(value.durable.version),
-            Self::SessionRevertStaged(value) => Some(value.durable.version),
-            Self::SessionRevertCleared(value) => Some(value.durable.version),
-            Self::SessionRevertCommitted(value) => Some(value.durable.version),
-            Self::WorktreeResolved(value) => Some(value.durable.version),
-            Self::LocationShutdown(_)
-            | Self::ModelsDevRefreshed(_)
-            | Self::CredentialUpdated(_)
-            | Self::CredentialSwitched(_)
-            | Self::IntegrationUpdated(_)
-            | Self::ProviderUpdated(_)
-            | Self::ModelUpdated(_)
-            | Self::AgentUpdated(_)
-            | Self::SessionUsageUpdated(_)
-            | Self::SessionTextDelta(_)
-            | Self::SessionReasoningDelta(_)
-            | Self::SessionToolInputDelta(_)
-            | Self::SessionToolProgress(_)
-            | Self::SessionCompactionDelta(_)
-            | Self::FilesystemChanged(_)
-            | Self::ReferenceUpdated(_)
-            | Self::PermissionAsked(_)
-            | Self::PermissionReplied(_)
-            | Self::PluginUpdated(_)
-            | Self::ProjectUpdated(_)
-            | Self::WorktreeUpdated(_)
-            | Self::CommandUpdated(_)
-            | Self::ConfigUpdated(_)
-            | Self::SkillUpdated(_)
-            | Self::PtyCreated(_)
-            | Self::PtyUpdated(_)
-            | Self::PtyExited(_)
-            | Self::PtyDeleted(_)
-            | Self::PersistentPtyAdded(_)
-            | Self::PersistentPtyRemoved(_)
-            | Self::PersistentPtyUpdated(_)
-            | Self::ShellCreated(_)
-            | Self::ShellExited(_)
-            | Self::ShellDeleted(_)
-            | Self::ExperimentalJobUpdated(_)
-            | Self::FormCreated(_)
-            | Self::FormReplied(_)
-            | Self::FormCancelled(_)
-            | Self::WebsearchUpdated(_)
-            | Self::ExperimentalPushUpdated(_)
-            | Self::ArtifactUpdated(_)
-            | Self::EnvSecretUpdated(_)
-            | Self::SessionStatus(_)
-            | Self::SessionIdle(_)
-            | Self::TuiPromptAppend(_)
-            | Self::TuiCommandExecute(_)
-            | Self::TuiToastShow(_)
-            | Self::TuiSessionSelect(_)
-            | Self::InstallationUpdated(_)
-            | Self::InstallationUpdateAvailable(_)
-            | Self::VcsBranchUpdated(_)
-            | Self::McpStatusChanged(_)
-            | Self::McpResourcesChanged(_)
-            | Self::ExperimentalMcpEvent(_)
-            | Self::ExperimentalSpaceResync(_)
-            | Self::ExperimentalSpaceUpdated(_)
-            | Self::ExperimentalSpaceDeleted(_)
-            | Self::Rpc(_)
-            | Self::ServerConnected(_)
-            | Self::Unknown(_) => None,
+        if raw.field("type").as_str() == Some("agent.updated") {
+            if let Ok(member) = raw.decode() {
+                return Ok(Self::Updated5(member));
+            }
         }
-    }
-}
-
-/// Which member of [`V2Event`] an event is.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
-#[repr(u8)]
-pub enum EventKind {
-    LocationShutdown,
-    ModelsDevRefreshed,
-    CredentialUpdated,
-    CredentialSwitched,
-    IntegrationUpdated,
-    ProviderUpdated,
-    ModelUpdated,
-    AgentUpdated,
-    SessionCreated,
-    SessionAgentSelected,
-    SessionModelSelected,
-    SessionMoved,
-    SessionRenamed,
-    SessionMetadataUpdated,
-    SessionPermissions,
-    SessionViewed,
-    SessionArchived,
-    SessionUnarchived,
-    SessionUsageUpdated,
-    SessionDeleted,
-    SessionForked,
-    SessionInboxDelivered,
-    SessionInboxEnqueued,
-    SessionInboxCancelled,
-    SessionInboxDeliveryChanged,
-    SessionExecutionStarted,
-    SessionExecutionSucceeded,
-    SessionExecutionFailed,
-    SessionExecutionInterrupted,
-    SessionInstructionsUpdated,
-    SessionSynthetic,
-    SessionSkillActivated,
-    SessionShellStarted,
-    SessionShellEnded,
-    SessionStepStarted,
-    SessionStepFirstToken,
-    SessionStepStreamed,
-    SessionStepEnded,
-    SessionStepFailed,
-    SessionTextStarted,
-    SessionTextDelta,
-    SessionTextEnded,
-    SessionReasoningStarted,
-    SessionReasoningDelta,
-    SessionReasoningEnded,
-    SessionToolInputStarted,
-    SessionToolInputDelta,
-    SessionToolInputEnded,
-    SessionToolCalled,
-    SessionToolDurable,
-    SessionToolProgress,
-    SessionToolSuccess,
-    SessionToolFailed,
-    SessionRetryScheduled,
-    SessionCompactionStarted,
-    SessionCompactionDelta,
-    SessionCompactionEnded,
-    SessionCompactionFailed,
-    SessionRevertStaged,
-    SessionRevertCleared,
-    SessionRevertCommitted,
-    FilesystemChanged,
-    ReferenceUpdated,
-    PermissionAsked,
-    PermissionReplied,
-    PluginUpdated,
-    ProjectUpdated,
-    WorktreeUpdated,
-    WorktreeResolved,
-    CommandUpdated,
-    ConfigUpdated,
-    SkillUpdated,
-    PtyCreated,
-    PtyUpdated,
-    PtyExited,
-    PtyDeleted,
-    PersistentPtyAdded,
-    PersistentPtyRemoved,
-    PersistentPtyUpdated,
-    ShellCreated,
-    ShellExited,
-    ShellDeleted,
-    ExperimentalJobUpdated,
-    FormCreated,
-    FormReplied,
-    FormCancelled,
-    WebsearchUpdated,
-    ExperimentalPushUpdated,
-    ArtifactUpdated,
-    EnvSecretUpdated,
-    SessionStatus,
-    SessionIdle,
-    TuiPromptAppend,
-    TuiCommandExecute,
-    TuiToastShow,
-    TuiSessionSelect,
-    InstallationUpdated,
-    InstallationUpdateAvailable,
-    VcsBranchUpdated,
-    McpStatusChanged,
-    McpResourcesChanged,
-    ExperimentalMcpEvent,
-    ExperimentalSpaceResync,
-    ExperimentalSpaceUpdated,
-    ExperimentalSpaceDeleted,
-    Rpc,
-    ServerConnected,
-    Unknown,
-}
-
-impl EventKind {
-    /// How many kinds there are, `Unknown` included.
-    pub const COUNT: usize = 108;
-
-    /// The kind an event whose `type` is `tag` decodes to.
-    pub fn from_tag(tag: &str) -> Self {
-        match tag {
-            "location.shutdown" => Self::LocationShutdown,
-            "models-dev.refreshed" => Self::ModelsDevRefreshed,
-            "credential.updated" => Self::CredentialUpdated,
-            "credential.switched" => Self::CredentialSwitched,
-            "integration.updated" => Self::IntegrationUpdated,
-            "provider.updated" => Self::ProviderUpdated,
-            "model.updated" => Self::ModelUpdated,
-            "agent.updated" => Self::AgentUpdated,
-            "session.created" => Self::SessionCreated,
-            "session.agent.selected" => Self::SessionAgentSelected,
-            "session.model.selected" => Self::SessionModelSelected,
-            "session.moved" => Self::SessionMoved,
-            "session.renamed" => Self::SessionRenamed,
-            "session.metadata.updated" => Self::SessionMetadataUpdated,
-            "session.permissions" => Self::SessionPermissions,
-            "session.viewed" => Self::SessionViewed,
-            "session.archived" => Self::SessionArchived,
-            "session.unarchived" => Self::SessionUnarchived,
-            "session.usage.updated" => Self::SessionUsageUpdated,
-            "session.deleted" => Self::SessionDeleted,
-            "session.forked" => Self::SessionForked,
-            "session.inbox.delivered" => Self::SessionInboxDelivered,
-            "session.inbox.enqueued" => Self::SessionInboxEnqueued,
-            "session.inbox.cancelled" => Self::SessionInboxCancelled,
-            "session.inbox.delivery.changed" => Self::SessionInboxDeliveryChanged,
-            "session.execution.started" => Self::SessionExecutionStarted,
-            "session.execution.succeeded" => Self::SessionExecutionSucceeded,
-            "session.execution.failed" => Self::SessionExecutionFailed,
-            "session.execution.interrupted" => Self::SessionExecutionInterrupted,
-            "session.instructions.updated" => Self::SessionInstructionsUpdated,
-            "session.synthetic" => Self::SessionSynthetic,
-            "session.skill.activated" => Self::SessionSkillActivated,
-            "session.shell.started" => Self::SessionShellStarted,
-            "session.shell.ended" => Self::SessionShellEnded,
-            "session.step.started" => Self::SessionStepStarted,
-            "session.step.first-token" => Self::SessionStepFirstToken,
-            "session.step.streamed" => Self::SessionStepStreamed,
-            "session.step.ended" => Self::SessionStepEnded,
-            "session.step.failed" => Self::SessionStepFailed,
-            "session.text.started" => Self::SessionTextStarted,
-            "session.text.delta" => Self::SessionTextDelta,
-            "session.text.ended" => Self::SessionTextEnded,
-            "session.reasoning.started" => Self::SessionReasoningStarted,
-            "session.reasoning.delta" => Self::SessionReasoningDelta,
-            "session.reasoning.ended" => Self::SessionReasoningEnded,
-            "session.tool.input.started" => Self::SessionToolInputStarted,
-            "session.tool.input.delta" => Self::SessionToolInputDelta,
-            "session.tool.input.ended" => Self::SessionToolInputEnded,
-            "session.tool.called" => Self::SessionToolCalled,
-            "session.tool.durable" => Self::SessionToolDurable,
-            "session.tool.progress" => Self::SessionToolProgress,
-            "session.tool.success" => Self::SessionToolSuccess,
-            "session.tool.failed" => Self::SessionToolFailed,
-            "session.retry.scheduled" => Self::SessionRetryScheduled,
-            "session.compaction.started" => Self::SessionCompactionStarted,
-            "session.compaction.delta" => Self::SessionCompactionDelta,
-            "session.compaction.ended" => Self::SessionCompactionEnded,
-            "session.compaction.failed" => Self::SessionCompactionFailed,
-            "session.revert.staged" => Self::SessionRevertStaged,
-            "session.revert.cleared" => Self::SessionRevertCleared,
-            "session.revert.committed" => Self::SessionRevertCommitted,
-            "filesystem.changed" => Self::FilesystemChanged,
-            "reference.updated" => Self::ReferenceUpdated,
-            "permission.asked" => Self::PermissionAsked,
-            "permission.replied" => Self::PermissionReplied,
-            "plugin.updated" => Self::PluginUpdated,
-            "project.updated" => Self::ProjectUpdated,
-            "worktree.updated" => Self::WorktreeUpdated,
-            "worktree.resolved" => Self::WorktreeResolved,
-            "command.updated" => Self::CommandUpdated,
-            "config.updated" => Self::ConfigUpdated,
-            "skill.updated" => Self::SkillUpdated,
-            "pty.created" => Self::PtyCreated,
-            "pty.updated" => Self::PtyUpdated,
-            "pty.exited" => Self::PtyExited,
-            "pty.deleted" => Self::PtyDeleted,
-            "persistent-pty.added" => Self::PersistentPtyAdded,
-            "persistent-pty.removed" => Self::PersistentPtyRemoved,
-            "persistent-pty.updated" => Self::PersistentPtyUpdated,
-            "shell.created" => Self::ShellCreated,
-            "shell.exited" => Self::ShellExited,
-            "shell.deleted" => Self::ShellDeleted,
-            "experimental.job.updated" => Self::ExperimentalJobUpdated,
-            "form.created" => Self::FormCreated,
-            "form.replied" => Self::FormReplied,
-            "form.cancelled" => Self::FormCancelled,
-            "websearch.updated" => Self::WebsearchUpdated,
-            "experimental.push.updated" => Self::ExperimentalPushUpdated,
-            "artifact.updated" => Self::ArtifactUpdated,
-            "env_secret.updated" => Self::EnvSecretUpdated,
-            "session.status" => Self::SessionStatus,
-            "session.idle" => Self::SessionIdle,
-            "tui.prompt.append" => Self::TuiPromptAppend,
-            "tui.command.execute" => Self::TuiCommandExecute,
-            "tui.toast.show" => Self::TuiToastShow,
-            "tui.session.select" => Self::TuiSessionSelect,
-            "installation.updated" => Self::InstallationUpdated,
-            "installation.update-available" => Self::InstallationUpdateAvailable,
-            "vcs.branch.updated" => Self::VcsBranchUpdated,
-            "mcp.status.changed" => Self::McpStatusChanged,
-            "mcp.resources.changed" => Self::McpResourcesChanged,
-            "experimental.mcp.event" => Self::ExperimentalMcpEvent,
-            "experimental.space.resync" => Self::ExperimentalSpaceResync,
-            "experimental.space.updated" => Self::ExperimentalSpaceUpdated,
-            "experimental.space.deleted" => Self::ExperimentalSpaceDeleted,
-            "server.connected" => Self::ServerConnected,
-            tag if tag.starts_with("rpc.") => Self::Rpc,
-            _ => Self::Unknown,
+        if raw.field("type").as_str() == Some("session.created") {
+            if let Ok(member) = raw.decode() {
+                return Ok(Self::Created(member));
+            }
         }
-    }
-
-    /// Whether the events of this kind differ in their `type`, so that a listener names the ones it wants.
-    pub fn named(self) -> bool {
-        matches!(self, Self::Rpc | Self::Unknown)
-    }
-}
-
-impl V2Event {
-    /// Which member this is.
-    pub fn kind(&self) -> EventKind {
-        match self {
-            Self::LocationShutdown(_) => EventKind::LocationShutdown,
-            Self::ModelsDevRefreshed(_) => EventKind::ModelsDevRefreshed,
-            Self::CredentialUpdated(_) => EventKind::CredentialUpdated,
-            Self::CredentialSwitched(_) => EventKind::CredentialSwitched,
-            Self::IntegrationUpdated(_) => EventKind::IntegrationUpdated,
-            Self::ProviderUpdated(_) => EventKind::ProviderUpdated,
-            Self::ModelUpdated(_) => EventKind::ModelUpdated,
-            Self::AgentUpdated(_) => EventKind::AgentUpdated,
-            Self::SessionCreated(_) => EventKind::SessionCreated,
-            Self::SessionAgentSelected(_) => EventKind::SessionAgentSelected,
-            Self::SessionModelSelected(_) => EventKind::SessionModelSelected,
-            Self::SessionMoved(_) => EventKind::SessionMoved,
-            Self::SessionRenamed(_) => EventKind::SessionRenamed,
-            Self::SessionMetadataUpdated(_) => EventKind::SessionMetadataUpdated,
-            Self::SessionPermissions(_) => EventKind::SessionPermissions,
-            Self::SessionViewed(_) => EventKind::SessionViewed,
-            Self::SessionArchived(_) => EventKind::SessionArchived,
-            Self::SessionUnarchived(_) => EventKind::SessionUnarchived,
-            Self::SessionUsageUpdated(_) => EventKind::SessionUsageUpdated,
-            Self::SessionDeleted(_) => EventKind::SessionDeleted,
-            Self::SessionForked(_) => EventKind::SessionForked,
-            Self::SessionInboxDelivered(_) => EventKind::SessionInboxDelivered,
-            Self::SessionInboxEnqueued(_) => EventKind::SessionInboxEnqueued,
-            Self::SessionInboxCancelled(_) => EventKind::SessionInboxCancelled,
-            Self::SessionInboxDeliveryChanged(_) => EventKind::SessionInboxDeliveryChanged,
-            Self::SessionExecutionStarted(_) => EventKind::SessionExecutionStarted,
-            Self::SessionExecutionSucceeded(_) => EventKind::SessionExecutionSucceeded,
-            Self::SessionExecutionFailed(_) => EventKind::SessionExecutionFailed,
-            Self::SessionExecutionInterrupted(_) => EventKind::SessionExecutionInterrupted,
-            Self::SessionInstructionsUpdated(_) => EventKind::SessionInstructionsUpdated,
-            Self::SessionSynthetic(_) => EventKind::SessionSynthetic,
-            Self::SessionSkillActivated(_) => EventKind::SessionSkillActivated,
-            Self::SessionShellStarted(_) => EventKind::SessionShellStarted,
-            Self::SessionShellEnded(_) => EventKind::SessionShellEnded,
-            Self::SessionStepStarted(_) => EventKind::SessionStepStarted,
-            Self::SessionStepFirstToken(_) => EventKind::SessionStepFirstToken,
-            Self::SessionStepStreamed(_) => EventKind::SessionStepStreamed,
-            Self::SessionStepEnded(_) => EventKind::SessionStepEnded,
-            Self::SessionStepFailed(_) => EventKind::SessionStepFailed,
-            Self::SessionTextStarted(_) => EventKind::SessionTextStarted,
-            Self::SessionTextDelta(_) => EventKind::SessionTextDelta,
-            Self::SessionTextEnded(_) => EventKind::SessionTextEnded,
-            Self::SessionReasoningStarted(_) => EventKind::SessionReasoningStarted,
-            Self::SessionReasoningDelta(_) => EventKind::SessionReasoningDelta,
-            Self::SessionReasoningEnded(_) => EventKind::SessionReasoningEnded,
-            Self::SessionToolInputStarted(_) => EventKind::SessionToolInputStarted,
-            Self::SessionToolInputDelta(_) => EventKind::SessionToolInputDelta,
-            Self::SessionToolInputEnded(_) => EventKind::SessionToolInputEnded,
-            Self::SessionToolCalled(_) => EventKind::SessionToolCalled,
-            Self::SessionToolDurable(_) => EventKind::SessionToolDurable,
-            Self::SessionToolProgress(_) => EventKind::SessionToolProgress,
-            Self::SessionToolSuccess(_) => EventKind::SessionToolSuccess,
-            Self::SessionToolFailed(_) => EventKind::SessionToolFailed,
-            Self::SessionRetryScheduled(_) => EventKind::SessionRetryScheduled,
-            Self::SessionCompactionStarted(_) => EventKind::SessionCompactionStarted,
-            Self::SessionCompactionDelta(_) => EventKind::SessionCompactionDelta,
-            Self::SessionCompactionEnded(_) => EventKind::SessionCompactionEnded,
-            Self::SessionCompactionFailed(_) => EventKind::SessionCompactionFailed,
-            Self::SessionRevertStaged(_) => EventKind::SessionRevertStaged,
-            Self::SessionRevertCleared(_) => EventKind::SessionRevertCleared,
-            Self::SessionRevertCommitted(_) => EventKind::SessionRevertCommitted,
-            Self::FilesystemChanged(_) => EventKind::FilesystemChanged,
-            Self::ReferenceUpdated(_) => EventKind::ReferenceUpdated,
-            Self::PermissionAsked(_) => EventKind::PermissionAsked,
-            Self::PermissionReplied(_) => EventKind::PermissionReplied,
-            Self::PluginUpdated(_) => EventKind::PluginUpdated,
-            Self::ProjectUpdated(_) => EventKind::ProjectUpdated,
-            Self::WorktreeUpdated(_) => EventKind::WorktreeUpdated,
-            Self::WorktreeResolved(_) => EventKind::WorktreeResolved,
-            Self::CommandUpdated(_) => EventKind::CommandUpdated,
-            Self::ConfigUpdated(_) => EventKind::ConfigUpdated,
-            Self::SkillUpdated(_) => EventKind::SkillUpdated,
-            Self::PtyCreated(_) => EventKind::PtyCreated,
-            Self::PtyUpdated(_) => EventKind::PtyUpdated,
-            Self::PtyExited(_) => EventKind::PtyExited,
-            Self::PtyDeleted(_) => EventKind::PtyDeleted,
-            Self::PersistentPtyAdded(_) => EventKind::PersistentPtyAdded,
-            Self::PersistentPtyRemoved(_) => EventKind::PersistentPtyRemoved,
-            Self::PersistentPtyUpdated(_) => EventKind::PersistentPtyUpdated,
-            Self::ShellCreated(_) => EventKind::ShellCreated,
-            Self::ShellExited(_) => EventKind::ShellExited,
-            Self::ShellDeleted(_) => EventKind::ShellDeleted,
-            Self::ExperimentalJobUpdated(_) => EventKind::ExperimentalJobUpdated,
-            Self::FormCreated(_) => EventKind::FormCreated,
-            Self::FormReplied(_) => EventKind::FormReplied,
-            Self::FormCancelled(_) => EventKind::FormCancelled,
-            Self::WebsearchUpdated(_) => EventKind::WebsearchUpdated,
-            Self::ExperimentalPushUpdated(_) => EventKind::ExperimentalPushUpdated,
-            Self::ArtifactUpdated(_) => EventKind::ArtifactUpdated,
-            Self::EnvSecretUpdated(_) => EventKind::EnvSecretUpdated,
-            Self::SessionStatus(_) => EventKind::SessionStatus,
-            Self::SessionIdle(_) => EventKind::SessionIdle,
-            Self::TuiPromptAppend(_) => EventKind::TuiPromptAppend,
-            Self::TuiCommandExecute(_) => EventKind::TuiCommandExecute,
-            Self::TuiToastShow(_) => EventKind::TuiToastShow,
-            Self::TuiSessionSelect(_) => EventKind::TuiSessionSelect,
-            Self::InstallationUpdated(_) => EventKind::InstallationUpdated,
-            Self::InstallationUpdateAvailable(_) => EventKind::InstallationUpdateAvailable,
-            Self::VcsBranchUpdated(_) => EventKind::VcsBranchUpdated,
-            Self::McpStatusChanged(_) => EventKind::McpStatusChanged,
-            Self::McpResourcesChanged(_) => EventKind::McpResourcesChanged,
-            Self::ExperimentalMcpEvent(_) => EventKind::ExperimentalMcpEvent,
-            Self::ExperimentalSpaceResync(_) => EventKind::ExperimentalSpaceResync,
-            Self::ExperimentalSpaceUpdated(_) => EventKind::ExperimentalSpaceUpdated,
-            Self::ExperimentalSpaceDeleted(_) => EventKind::ExperimentalSpaceDeleted,
-            Self::Rpc(_) => EventKind::Rpc,
-            Self::ServerConnected(_) => EventKind::ServerConnected,
-            Self::Unknown(_) => EventKind::Unknown,
+        if raw.field("type").as_str() == Some("session.agent.selected") {
+            if let Ok(member) = raw.decode() {
+                return Ok(Self::Selected(member));
+            }
         }
+        if raw.field("type").as_str() == Some("session.model.selected") {
+            if let Ok(member) = raw.decode() {
+                return Ok(Self::Selected2(member));
+            }
+        }
+        if raw.field("type").as_str() == Some("session.moved") {
+            if let Ok(member) = raw.decode() {
+                return Ok(Self::Moved(member));
+            }
+        }
+        if raw.field("type").as_str() == Some("session.renamed") {
+            if let Ok(member) = raw.decode() {
+                return Ok(Self::Renamed(member));
+            }
+        }
+        if raw.field("type").as_str() == Some("session.metadata.updated") {
+            if let Ok(member) = raw.decode() {
+                return Ok(Self::Updated6(member));
+            }
+        }
+        if raw.field("type").as_str() == Some("session.permissions") {
+            if let Ok(member) = raw.decode() {
+                return Ok(Self::Permissions(member));
+            }
+        }
+        if raw.field("type").as_str() == Some("session.viewed") {
+            if let Ok(member) = raw.decode() {
+                return Ok(Self::Viewed(member));
+            }
+        }
+        if raw.field("type").as_str() == Some("session.archived") {
+            if let Ok(member) = raw.decode() {
+                return Ok(Self::Archived(member));
+            }
+        }
+        if raw.field("type").as_str() == Some("session.unarchived") {
+            if let Ok(member) = raw.decode() {
+                return Ok(Self::Unarchived(member));
+            }
+        }
+        if raw.field("type").as_str() == Some("session.usage.updated") {
+            if let Ok(member) = raw.decode() {
+                return Ok(Self::Updated7(member));
+            }
+        }
+        if raw.field("type").as_str() == Some("session.deleted") {
+            if let Ok(member) = raw.decode() {
+                return Ok(Self::Deleted(member));
+            }
+        }
+        if raw.field("type").as_str() == Some("session.forked") {
+            if let Ok(member) = raw.decode() {
+                return Ok(Self::Forked(member));
+            }
+        }
+        if raw.field("type").as_str() == Some("session.inbox.delivered") {
+            if let Ok(member) = raw.decode() {
+                return Ok(Self::Delivered(member));
+            }
+        }
+        if raw.field("type").as_str() == Some("session.inbox.enqueued") {
+            if let Ok(member) = raw.decode() {
+                return Ok(Self::Enqueued(member));
+            }
+        }
+        if raw.field("type").as_str() == Some("session.inbox.cancelled") {
+            if let Ok(member) = raw.decode() {
+                return Ok(Self::Cancelled(member));
+            }
+        }
+        if raw.field("type").as_str() == Some("session.inbox.delivery.changed") {
+            if let Ok(member) = raw.decode() {
+                return Ok(Self::Changed(member));
+            }
+        }
+        if raw.field("type").as_str() == Some("session.execution.started") {
+            if let Ok(member) = raw.decode() {
+                return Ok(Self::Started(member));
+            }
+        }
+        if raw.field("type").as_str() == Some("session.execution.succeeded") {
+            if let Ok(member) = raw.decode() {
+                return Ok(Self::Succeeded(member));
+            }
+        }
+        if raw.field("type").as_str() == Some("session.execution.failed") {
+            if let Ok(member) = raw.decode() {
+                return Ok(Self::Failed(member));
+            }
+        }
+        if raw.field("type").as_str() == Some("session.execution.interrupted") {
+            if let Ok(member) = raw.decode() {
+                return Ok(Self::Interrupted(member));
+            }
+        }
+        if raw.field("type").as_str() == Some("session.instructions.updated") {
+            if let Ok(member) = raw.decode() {
+                return Ok(Self::Updated8(member));
+            }
+        }
+        if raw.field("type").as_str() == Some("session.synthetic") {
+            if let Ok(member) = raw.decode() {
+                return Ok(Self::Synthetic(member));
+            }
+        }
+        if raw.field("type").as_str() == Some("session.skill.activated") {
+            if let Ok(member) = raw.decode() {
+                return Ok(Self::Activated(member));
+            }
+        }
+        if raw.field("type").as_str() == Some("session.shell.started") {
+            if let Ok(member) = raw.decode() {
+                return Ok(Self::Started2(member));
+            }
+        }
+        if raw.field("type").as_str() == Some("session.shell.ended") {
+            if let Ok(member) = raw.decode() {
+                return Ok(Self::Ended(member));
+            }
+        }
+        if raw.field("type").as_str() == Some("session.step.started") {
+            if let Ok(member) = raw.decode() {
+                return Ok(Self::Started3(member));
+            }
+        }
+        if raw.field("type").as_str() == Some("session.step.first-token") {
+            if let Ok(member) = raw.decode() {
+                return Ok(Self::FirstToken(member));
+            }
+        }
+        if raw.field("type").as_str() == Some("session.step.streamed") {
+            if let Ok(member) = raw.decode() {
+                return Ok(Self::Streamed(member));
+            }
+        }
+        if raw.field("type").as_str() == Some("session.step.ended") {
+            if let Ok(member) = raw.decode() {
+                return Ok(Self::Ended2(member));
+            }
+        }
+        if raw.field("type").as_str() == Some("session.step.failed") {
+            if let Ok(member) = raw.decode() {
+                return Ok(Self::Failed2(member));
+            }
+        }
+        if raw.field("type").as_str() == Some("session.text.started") {
+            if let Ok(member) = raw.decode() {
+                return Ok(Self::Started4(member));
+            }
+        }
+        if raw.field("type").as_str() == Some("session.text.delta") {
+            if let Ok(member) = raw.decode() {
+                return Ok(Self::Delta(member));
+            }
+        }
+        if raw.field("type").as_str() == Some("session.text.ended") {
+            if let Ok(member) = raw.decode() {
+                return Ok(Self::Ended3(member));
+            }
+        }
+        if raw.field("type").as_str() == Some("session.reasoning.started") {
+            if let Ok(member) = raw.decode() {
+                return Ok(Self::Started5(member));
+            }
+        }
+        if raw.field("type").as_str() == Some("session.reasoning.delta") {
+            if let Ok(member) = raw.decode() {
+                return Ok(Self::Delta2(member));
+            }
+        }
+        if raw.field("type").as_str() == Some("session.reasoning.ended") {
+            if let Ok(member) = raw.decode() {
+                return Ok(Self::Ended4(member));
+            }
+        }
+        if raw.field("type").as_str() == Some("session.tool.input.started") {
+            if let Ok(member) = raw.decode() {
+                return Ok(Self::Started6(member));
+            }
+        }
+        if raw.field("type").as_str() == Some("session.tool.input.delta") {
+            if let Ok(member) = raw.decode() {
+                return Ok(Self::Delta3(member));
+            }
+        }
+        if raw.field("type").as_str() == Some("session.tool.input.ended") {
+            if let Ok(member) = raw.decode() {
+                return Ok(Self::Ended5(member));
+            }
+        }
+        if raw.field("type").as_str() == Some("session.tool.input.progress") {
+            if let Ok(member) = raw.decode() {
+                return Ok(Self::Progress(member));
+            }
+        }
+        if raw.field("type").as_str() == Some("session.tool.called") {
+            if let Ok(member) = raw.decode() {
+                return Ok(Self::Called(member));
+            }
+        }
+        if raw.field("type").as_str() == Some("session.tool.durable") {
+            if let Ok(member) = raw.decode() {
+                return Ok(Self::Durable(member));
+            }
+        }
+        if raw.field("type").as_str() == Some("session.tool.progress") {
+            if let Ok(member) = raw.decode() {
+                return Ok(Self::Progress2(member));
+            }
+        }
+        if raw.field("type").as_str() == Some("session.tool.success") {
+            if let Ok(member) = raw.decode() {
+                return Ok(Self::Success(member));
+            }
+        }
+        if raw.field("type").as_str() == Some("session.tool.failed") {
+            if let Ok(member) = raw.decode() {
+                return Ok(Self::Failed3(member));
+            }
+        }
+        if raw.field("type").as_str() == Some("session.retry.scheduled") {
+            if let Ok(member) = raw.decode() {
+                return Ok(Self::Scheduled(member));
+            }
+        }
+        if raw.field("type").as_str() == Some("session.compaction.started") {
+            if let Ok(member) = raw.decode() {
+                return Ok(Self::Started7(member));
+            }
+        }
+        if raw.field("type").as_str() == Some("session.compaction.delta") {
+            if let Ok(member) = raw.decode() {
+                return Ok(Self::Delta4(member));
+            }
+        }
+        if raw.field("type").as_str() == Some("session.compaction.ended") {
+            if let Ok(member) = raw.decode() {
+                return Ok(Self::Ended6(member));
+            }
+        }
+        if raw.field("type").as_str() == Some("session.compaction.failed") {
+            if let Ok(member) = raw.decode() {
+                return Ok(Self::Failed4(member));
+            }
+        }
+        if raw.field("type").as_str() == Some("session.revert.staged") {
+            if let Ok(member) = raw.decode() {
+                return Ok(Self::Staged(member));
+            }
+        }
+        if raw.field("type").as_str() == Some("session.revert.cleared") {
+            if let Ok(member) = raw.decode() {
+                return Ok(Self::Cleared(member));
+            }
+        }
+        if raw.field("type").as_str() == Some("session.revert.committed") {
+            if let Ok(member) = raw.decode() {
+                return Ok(Self::Committed(member));
+            }
+        }
+        if raw.field("type").as_str() == Some("filesystem.changed") {
+            if let Ok(member) = raw.decode() {
+                return Ok(Self::Changed2(member));
+            }
+        }
+        if raw.field("type").as_str() == Some("reference.updated") {
+            if let Ok(member) = raw.decode() {
+                return Ok(Self::Updated9(member));
+            }
+        }
+        if raw.field("type").as_str() == Some("permission.asked") {
+            if let Ok(member) = raw.decode() {
+                return Ok(Self::Asked(member));
+            }
+        }
+        if raw.field("type").as_str() == Some("permission.replied") {
+            if let Ok(member) = raw.decode() {
+                return Ok(Self::Replied(member));
+            }
+        }
+        if raw.field("type").as_str() == Some("plugin.updated") {
+            if let Ok(member) = raw.decode() {
+                return Ok(Self::Updated10(member));
+            }
+        }
+        if raw.field("type").as_str() == Some("project.updated") {
+            if let Ok(member) = raw.decode() {
+                return Ok(Self::Updated11(member));
+            }
+        }
+        if raw.field("type").as_str() == Some("worktree.updated") {
+            if let Ok(member) = raw.decode() {
+                return Ok(Self::Updated12(member));
+            }
+        }
+        if raw.field("type").as_str() == Some("worktree.resolved") {
+            if let Ok(member) = raw.decode() {
+                return Ok(Self::Resolved(member));
+            }
+        }
+        if raw.field("type").as_str() == Some("command.updated") {
+            if let Ok(member) = raw.decode() {
+                return Ok(Self::Updated13(member));
+            }
+        }
+        if raw.field("type").as_str() == Some("config.updated") {
+            if let Ok(member) = raw.decode() {
+                return Ok(Self::Updated14(member));
+            }
+        }
+        if raw.field("type").as_str() == Some("skill.updated") {
+            if let Ok(member) = raw.decode() {
+                return Ok(Self::Updated15(member));
+            }
+        }
+        if raw.field("type").as_str() == Some("pty.created") {
+            if let Ok(member) = raw.decode() {
+                return Ok(Self::Created2(member));
+            }
+        }
+        if raw.field("type").as_str() == Some("pty.updated") {
+            if let Ok(member) = raw.decode() {
+                return Ok(Self::Updated16(member));
+            }
+        }
+        if raw.field("type").as_str() == Some("pty.exited") {
+            if let Ok(member) = raw.decode() {
+                return Ok(Self::Exited(member));
+            }
+        }
+        if raw.field("type").as_str() == Some("pty.deleted") {
+            if let Ok(member) = raw.decode() {
+                return Ok(Self::Deleted2(member));
+            }
+        }
+        if raw.field("type").as_str() == Some("persistent-pty.added") {
+            if let Ok(member) = raw.decode() {
+                return Ok(Self::Added(member));
+            }
+        }
+        if raw.field("type").as_str() == Some("persistent-pty.removed") {
+            if let Ok(member) = raw.decode() {
+                return Ok(Self::Removed(member));
+            }
+        }
+        if raw.field("type").as_str() == Some("persistent-pty.updated") {
+            if let Ok(member) = raw.decode() {
+                return Ok(Self::Updated17(member));
+            }
+        }
+        if raw.field("type").as_str() == Some("shell.created") {
+            if let Ok(member) = raw.decode() {
+                return Ok(Self::Created3(member));
+            }
+        }
+        if raw.field("type").as_str() == Some("shell.exited") {
+            if let Ok(member) = raw.decode() {
+                return Ok(Self::Exited2(member));
+            }
+        }
+        if raw.field("type").as_str() == Some("shell.deleted") {
+            if let Ok(member) = raw.decode() {
+                return Ok(Self::Deleted3(member));
+            }
+        }
+        if raw.field("type").as_str() == Some("experimental.job.updated") {
+            if let Ok(member) = raw.decode() {
+                return Ok(Self::Updated18(member));
+            }
+        }
+        if raw.field("type").as_str() == Some("form.created") {
+            if let Ok(member) = raw.decode() {
+                return Ok(Self::Created4(member));
+            }
+        }
+        if raw.field("type").as_str() == Some("form.replied") {
+            if let Ok(member) = raw.decode() {
+                return Ok(Self::Replied2(member));
+            }
+        }
+        if raw.field("type").as_str() == Some("form.cancelled") {
+            if let Ok(member) = raw.decode() {
+                return Ok(Self::Cancelled2(member));
+            }
+        }
+        if raw.field("type").as_str() == Some("websearch.updated") {
+            if let Ok(member) = raw.decode() {
+                return Ok(Self::Updated19(member));
+            }
+        }
+        if raw.field("type").as_str() == Some("experimental.push.updated") {
+            if let Ok(member) = raw.decode() {
+                return Ok(Self::Updated20(member));
+            }
+        }
+        if raw.field("type").as_str() == Some("artifact.updated") {
+            if let Ok(member) = raw.decode() {
+                return Ok(Self::Updated21(member));
+            }
+        }
+        if raw.field("type").as_str() == Some("session.asset.added") {
+            if let Ok(member) = raw.decode() {
+                return Ok(Self::Added2(member));
+            }
+        }
+        if raw.field("type").as_str() == Some("session.asset.updated") {
+            if let Ok(member) = raw.decode() {
+                return Ok(Self::Updated22(member));
+            }
+        }
+        if raw.field("type").as_str() == Some("session.asset.removed") {
+            if let Ok(member) = raw.decode() {
+                return Ok(Self::Removed2(member));
+            }
+        }
+        if raw.field("type").as_str() == Some("env_secret.updated") {
+            if let Ok(member) = raw.decode() {
+                return Ok(Self::Updated23(member));
+            }
+        }
+        if raw.field("type").as_str() == Some("session.status") {
+            if let Ok(member) = raw.decode() {
+                return Ok(Self::SessionStatusUpdated(member));
+            }
+        }
+        if raw.field("type").as_str() == Some("session.idle") {
+            if let Ok(member) = raw.decode() {
+                return Ok(Self::Idle(member));
+            }
+        }
+        if raw.field("type").as_str() == Some("tui.prompt.append") {
+            if let Ok(member) = raw.decode() {
+                return Ok(Self::Append(member));
+            }
+        }
+        if raw.field("type").as_str() == Some("tui.command.execute") {
+            if let Ok(member) = raw.decode() {
+                return Ok(Self::Execute(member));
+            }
+        }
+        if raw.field("type").as_str() == Some("tui.toast.show") {
+            if let Ok(member) = raw.decode() {
+                return Ok(Self::Show(member));
+            }
+        }
+        if raw.field("type").as_str() == Some("tui.session.select") {
+            if let Ok(member) = raw.decode() {
+                return Ok(Self::Select(member));
+            }
+        }
+        if raw.field("type").as_str() == Some("installation.updated") {
+            if let Ok(member) = raw.decode() {
+                return Ok(Self::Updated24(member));
+            }
+        }
+        if raw.field("type").as_str() == Some("installation.update-available") {
+            if let Ok(member) = raw.decode() {
+                return Ok(Self::UpdateAvailable(member));
+            }
+        }
+        if raw.field("type").as_str() == Some("vcs.branch.updated") {
+            if let Ok(member) = raw.decode() {
+                return Ok(Self::Updated25(member));
+            }
+        }
+        if raw.field("type").as_str() == Some("mcp.status.changed") {
+            if let Ok(member) = raw.decode() {
+                return Ok(Self::Changed3(member));
+            }
+        }
+        if raw.field("type").as_str() == Some("mcp.resources.changed") {
+            if let Ok(member) = raw.decode() {
+                return Ok(Self::Changed4(member));
+            }
+        }
+        if raw.field("type").as_str() == Some("experimental.mcp.event") {
+            if let Ok(member) = raw.decode() {
+                return Ok(Self::Event(member));
+            }
+        }
+        if raw.field("type").as_str() == Some("experimental.space.resync") {
+            if let Ok(member) = raw.decode() {
+                return Ok(Self::Resync(member));
+            }
+        }
+        if raw.field("type").as_str() == Some("experimental.space.updated") {
+            if let Ok(member) = raw.decode() {
+                return Ok(Self::Updated26(member));
+            }
+        }
+        if raw.field("type").as_str() == Some("experimental.space.deleted") {
+            if let Ok(member) = raw.decode() {
+                return Ok(Self::Deleted4(member));
+            }
+        }
+        if let Ok(member) = raw.decode() {
+            return Ok(Self::Rpc(member));
+        }
+        if raw.field("type").as_str() == Some("server.connected") {
+            if let Ok(member) = raw.decode() {
+                return Ok(Self::Connected(member));
+            }
+        }
+        raw.unknown().map(Self::Unknown)
     }
 }
 
@@ -11751,6 +11402,7 @@ impl AutomationTarget {
 pub struct AutomationPromptActionInput {
     pub r#type: tag::Prompt,
     pub prompt: String,
+    /// Where the prompt goes: { session: "ses_..." }, or { subagent: "<agent>", model?: "providerID/modelID" | "providerID/modelID#variant" } to start a new child of the creating Session each run (model overrides the agent's and creating Session's). Defaults to the creating Session.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub to: Option<AutomationTarget>,
 }
@@ -11818,6 +11470,8 @@ pub struct ExperimentalAutomationCreateInput {
     pub trigger: AutomationTrigger,
     pub action: AutomationActionInput,
     pub expires: Option<String>,
+    pub timeout: Option<String>,
+    pub state: Option<serde_json::Value>,
 }
 
 string_type!(AutomationID, "`Automation.ID`");
@@ -11940,6 +11594,8 @@ pub struct AutomationInfo {
     #[serde(rename = "lastOutput", default, skip_serializing_if = "Option::is_none")]
     pub last_output: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub timeout: Option<AutomationDuration>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub running: Option<bool>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub state: Option<serde_json::Value>,
@@ -11967,6 +11623,75 @@ pub struct ExperimentalAutomationGetInput {
 
 /// Output of `Client::experimental_automation_get`.
 pub type ExperimentalAutomationGetOutput = AutomationInfo;
+
+#[derive(Debug, Clone, PartialEq, Serialize)]
+#[serde(untagged)]
+pub enum ExperimentalAutomationUpdateInputExpires {
+    String(String),
+    Bool(bool),
+    /// A shape this client does not know, kept as it arrived.
+    Unknown(serde_json::Value),
+}
+
+impl<'de> Deserialize<'de> for ExperimentalAutomationUpdateInputExpires {
+    fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        crate::de::union(deserializer, Self::from_raw)
+    }
+}
+
+impl ExperimentalAutomationUpdateInputExpires {
+    fn from_raw(raw: &crate::de::Raw) -> Result<Self, serde_json::Error> {
+        if let Ok(member) = raw.decode() {
+            return Ok(Self::String(member));
+        }
+        if let Ok(member) = raw.decode() {
+            return Ok(Self::Bool(member));
+        }
+        raw.unknown().map(Self::Unknown)
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize)]
+#[serde(untagged)]
+pub enum ExperimentalAutomationUpdateInputTimeout {
+    String(String),
+    Bool(bool),
+    /// A shape this client does not know, kept as it arrived.
+    Unknown(serde_json::Value),
+}
+
+impl<'de> Deserialize<'de> for ExperimentalAutomationUpdateInputTimeout {
+    fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        crate::de::union(deserializer, Self::from_raw)
+    }
+}
+
+impl ExperimentalAutomationUpdateInputTimeout {
+    fn from_raw(raw: &crate::de::Raw) -> Result<Self, serde_json::Error> {
+        if let Ok(member) = raw.decode() {
+            return Ok(Self::String(member));
+        }
+        if let Ok(member) = raw.decode() {
+            return Ok(Self::Bool(member));
+        }
+        raw.unknown().map(Self::Unknown)
+    }
+}
+
+/// Input of `Client::experimental_automation_update`.
+#[derive(Debug, Clone, PartialEq, Default)]
+pub struct ExperimentalAutomationUpdateInput {
+    pub automation_id: AutomationID,
+    pub name: Option<String>,
+    pub trigger: Option<AutomationTrigger>,
+    pub action: Option<AutomationActionInput>,
+    pub expires: Option<ExperimentalAutomationUpdateInputExpires>,
+    pub timeout: Option<ExperimentalAutomationUpdateInputTimeout>,
+    pub state: Option<serde_json::Value>,
+}
+
+/// Output of `Client::experimental_automation_update`.
+pub type ExperimentalAutomationUpdateOutput = AutomationInfo;
 
 /// Input of `Client::experimental_automation_pause`.
 #[derive(Debug, Clone, PartialEq, Default)]
@@ -12924,6 +12649,9 @@ pub struct ExperimentalSpaceUnsubscribeInput {
     pub stream: String,
     pub spaces: Vec<SpaceName>,
 }
+
+/// Output of `Client::experimental_location_scratch`.
+pub type ExperimentalLocationScratchOutput = LocationPublicRef;
 
 /// Input of `Client::shell_list`.
 #[derive(Debug, Clone, PartialEq, Default)]
@@ -14051,6 +13779,22 @@ pub struct ConfigProviderSettings {
     pub extra: IndexMap<String, Option<serde_json::Value>>,
 }
 
+literal_enum! {
+/// `Config.Provider.DiscoveryFormat`
+ConfigProviderDiscoveryFormat {
+    Openai => "openai",
+    Openrouter => "openrouter",
+    Litellm => "litellm",
+}
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct ConfigEntryDocumentInfoProvidersValueDiscovery {
+    pub format: ConfigProviderDiscoveryFormat,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub path: Option<String>,
+}
+
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, Default)]
 pub struct ConfigModelSettings {
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -14224,6 +13968,8 @@ pub struct ConfigEntryDocumentInfoProvidersValueModelsValue {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub package: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub realtime: Option<ModelRealtime>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub settings: Option<ConfigModelSettings>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub headers: Option<IndexMap<String, String>>,
@@ -14261,6 +14007,8 @@ pub struct ConfigEntryDocumentInfoProvidersValue {
     pub body: Option<IndexMap<String, serde_json::Value>>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub identity: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub discovery: Option<ConfigEntryDocumentInfoProvidersValueDiscovery>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub models: Option<IndexMap<String, ConfigEntryDocumentInfoProvidersValueModelsValue>>,
 }
@@ -14347,6 +14095,8 @@ impl ConfigEntryDocumentInfoIdentitiesValue {
 pub struct ConfigEntryDocumentInfoExperimentalVideoGenerateObject {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub model: Option<ConfigEntryDocumentInfoModel>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub duration: Option<i64>,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize)]
@@ -14371,6 +14121,66 @@ impl ConfigEntryDocumentInfoExperimentalVideoGenerate {
         }
         if let Ok(member) = raw.decode() {
             return Ok(Self::Object(member));
+        }
+        raw.unknown().map(Self::Unknown)
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, Default)]
+pub struct ConfigEntryDocumentInfoExperimentalImageGenerateObject {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub model: Option<ConfigEntryDocumentInfoModel>,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize)]
+#[serde(untagged)]
+pub enum ConfigEntryDocumentInfoExperimentalImageGenerate {
+    Bool(bool),
+    Object(ConfigEntryDocumentInfoExperimentalImageGenerateObject),
+    /// A shape this client does not know, kept as it arrived.
+    Unknown(serde_json::Value),
+}
+
+impl<'de> Deserialize<'de> for ConfigEntryDocumentInfoExperimentalImageGenerate {
+    fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        crate::de::union(deserializer, Self::from_raw)
+    }
+}
+
+impl ConfigEntryDocumentInfoExperimentalImageGenerate {
+    fn from_raw(raw: &crate::de::Raw) -> Result<Self, serde_json::Error> {
+        if let Ok(member) = raw.decode() {
+            return Ok(Self::Bool(member));
+        }
+        if let Ok(member) = raw.decode() {
+            return Ok(Self::Object(member));
+        }
+        raw.unknown().map(Self::Unknown)
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize)]
+#[serde(untagged)]
+pub enum ConfigEntryDocumentInfoExperimentalLocationIdleTimeout {
+    String(String),
+    Bool(bool),
+    /// A shape this client does not know, kept as it arrived.
+    Unknown(serde_json::Value),
+}
+
+impl<'de> Deserialize<'de> for ConfigEntryDocumentInfoExperimentalLocationIdleTimeout {
+    fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        crate::de::union(deserializer, Self::from_raw)
+    }
+}
+
+impl ConfigEntryDocumentInfoExperimentalLocationIdleTimeout {
+    fn from_raw(raw: &crate::de::Raw) -> Result<Self, serde_json::Error> {
+        if let Ok(member) = raw.decode() {
+            return Ok(Self::String(member));
+        }
+        if let Ok(member) = raw.decode() {
+            return Ok(Self::Bool(member));
         }
         raw.unknown().map(Self::Unknown)
     }
@@ -14410,11 +14220,15 @@ pub struct ConfigEntryDocumentInfoExperimental {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub codemode_vm: Option<bool>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub session_tools: Option<bool>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub all_flags: Option<bool>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub todo: Option<bool>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub media_blob: Option<bool>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub session_asset: Option<bool>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub artifacts: Option<bool>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -14426,7 +14240,13 @@ pub struct ConfigEntryDocumentInfoExperimental {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub full_codemode: Option<bool>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub codemode_wait: Option<bool>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub subagent_join: Option<bool>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub codemode_repl: Option<bool>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub codemode_shell_timeout: Option<bool>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub codemode_agents: Option<bool>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -14438,21 +14258,27 @@ pub struct ConfigEntryDocumentInfoExperimental {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub opencode_api: Option<bool>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub mcp_skills: Option<bool>,
+    pub idle_compaction: Option<bool>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub compaction_jobs: Option<bool>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub sqlite_fts: Option<bool>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub litellm: Option<bool>,
+    pub portkey: Option<bool>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub bifrost: Option<bool>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub identity_status: Option<bool>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub browser_stream_tunnel: Option<bool>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub identities: Option<bool>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub rich_media: Option<bool>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub mcp_apps: Option<bool>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub no_project: Option<bool>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub sidebar_multi_select: Option<bool>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub env_secrets: Option<bool>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -14460,11 +14286,11 @@ pub struct ConfigEntryDocumentInfoExperimental {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub part_rows: Option<bool>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub image_generate: Option<ConfigEntryDocumentInfoExperimentalVideoGenerate>,
+    pub image_generate: Option<ConfigEntryDocumentInfoExperimentalImageGenerate>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub subagent_depth: Option<i64>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub location_idle_timeout: Option<String>,
+    pub location_idle_timeout: Option<ConfigEntryDocumentInfoExperimentalLocationIdleTimeout>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub machine_relays: Option<ConfigEntryDocumentInfoExperimentalMachineRelays>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -15294,7 +15120,8 @@ pub struct SessionTextDeltaView<'a> {
     pub created: f64,
     #[serde(default)]
     pub metadata: Option<IndexMap<String, serde_json::Value>>,
-    pub r#type: tag::SessionTextDelta,
+    #[serde(borrow)]
+    pub r#type: crate::de::Str<'a>,
     #[serde(borrow, default)]
     pub location: Option<LocationRefView<'a>>,
     #[serde(borrow)]
@@ -15305,6 +15132,7 @@ impl SessionTextDeltaView<'_> {
     /// Whether every string borrows from the JSON, none having had an escape to decode.
     pub fn borrowed(&self) -> bool {
         crate::de::Str::borrowed(&self.id)
+            && crate::de::Str::borrowed(&self.r#type)
             && self.location.as_ref().is_none_or(LocationRefView::borrowed)
             && SessionTextDeltaDataView::borrowed(&self.data)
     }
@@ -15318,7 +15146,8 @@ pub struct SessionReasoningDeltaView<'a> {
     pub created: f64,
     #[serde(default)]
     pub metadata: Option<IndexMap<String, serde_json::Value>>,
-    pub r#type: tag::SessionReasoningDelta,
+    #[serde(borrow)]
+    pub r#type: crate::de::Str<'a>,
     #[serde(borrow, default)]
     pub location: Option<LocationRefView<'a>>,
     #[serde(borrow)]
@@ -15329,6 +15158,7 @@ impl SessionReasoningDeltaView<'_> {
     /// Whether every string borrows from the JSON, none having had an escape to decode.
     pub fn borrowed(&self) -> bool {
         crate::de::Str::borrowed(&self.id)
+            && crate::de::Str::borrowed(&self.r#type)
             && self.location.as_ref().is_none_or(LocationRefView::borrowed)
             && SessionTextDeltaDataView::borrowed(&self.data)
     }
@@ -15365,7 +15195,8 @@ pub struct SessionToolInputDeltaView<'a> {
     pub created: f64,
     #[serde(default)]
     pub metadata: Option<IndexMap<String, serde_json::Value>>,
-    pub r#type: tag::SessionToolInputDelta,
+    #[serde(borrow)]
+    pub r#type: crate::de::Str<'a>,
     #[serde(borrow, default)]
     pub location: Option<LocationRefView<'a>>,
     #[serde(borrow)]
@@ -15376,6 +15207,7 @@ impl SessionToolInputDeltaView<'_> {
     /// Whether every string borrows from the JSON, none having had an escape to decode.
     pub fn borrowed(&self) -> bool {
         crate::de::Str::borrowed(&self.id)
+            && crate::de::Str::borrowed(&self.r#type)
             && self.location.as_ref().is_none_or(LocationRefView::borrowed)
             && SessionToolInputDeltaDataView::borrowed(&self.data)
     }
@@ -15405,7 +15237,8 @@ pub struct SessionCompactionDeltaView<'a> {
     pub created: f64,
     #[serde(default)]
     pub metadata: Option<IndexMap<String, serde_json::Value>>,
-    pub r#type: tag::SessionCompactionDelta,
+    #[serde(borrow)]
+    pub r#type: crate::de::Str<'a>,
     #[serde(borrow, default)]
     pub location: Option<LocationRefView<'a>>,
     #[serde(borrow)]
@@ -15416,6 +15249,7 @@ impl SessionCompactionDeltaView<'_> {
     /// Whether every string borrows from the JSON, none having had an escape to decode.
     pub fn borrowed(&self) -> bool {
         crate::de::Str::borrowed(&self.id)
+            && crate::de::Str::borrowed(&self.r#type)
             && self.location.as_ref().is_none_or(LocationRefView::borrowed)
             && SessionCompactionDeltaDataView::borrowed(&self.data)
     }
@@ -15424,76 +15258,49 @@ impl SessionCompactionDeltaView<'_> {
 /// Union members' tags. Each serializes as its literal and decodes from any string, since the union has picked the member.
 pub mod tag {
     tags! {
-        Active = "active", AgentSwitched = "agent-switched", AgentUpdated = "agent.updated", Answered = "answered",
-        ArtifactUpdated = "artifact.updated", Assistant = "assistant", At = "at", Audio = "audio", Before = "before",
-        Blob = "blob", Boolean = "boolean", Builtin = "builtin", Busy = "busy", Cancelled = "cancelled",
-        Choice = "choice", Code = "code", Codemode = "codemode", Command = "command",
-        CommandUpdated = "command.updated", Compaction = "compaction", Complete = "complete", Completed = "completed",
-        ConfigUpdated = "config.updated", Connected = "connected", Credential = "credential",
-        CredentialSwitched = "credential.switched", CredentialUpdated = "credential.updated", Cron = "cron",
-        Delta = "delta", Detail = "detail", Directory = "directory", Disabled = "disabled", Document = "document",
-        Env = "env", EnvSecretUpdated = "env_secret.updated", Error = "error", Event = "event", Every = "every",
-        ExperimentalJobUpdated = "experimental.job.updated", ExperimentalMcpEvent = "experimental.mcp.event",
-        ExperimentalPushUpdated = "experimental.push.updated", ExperimentalSpaceDeleted = "experimental.space.deleted",
-        ExperimentalSpaceResync = "experimental.space.resync", ExperimentalSpaceUpdated = "experimental.space.updated",
-        Expired = "expired", External = "external", Failed = "failed", File = "file",
-        FilesystemChanged = "filesystem.changed", FormCancelled = "form.cancelled", FormCreated = "form.created",
-        FormReplied = "form.replied", Git = "git", Idle = "idle", Image = "image", Incompatible = "incompatible",
-        Inline = "inline", InstallationUpdateAvailable = "installation.update-available",
-        InstallationUpdated = "installation.updated", Integer = "integer", IntegrationUpdated = "integration.updated",
-        Iroh = "iroh", Json = "json", Key = "key", Local = "local", LocationShutdown = "location.shutdown",
-        LocationSwitched = "location-switched", LogSynced = "log.synced", McpResourcesChanged = "mcp.resources.changed",
-        McpStatusChanged = "mcp.status.changed", ModelSwitched = "model-switched", ModelUpdated = "model.updated",
-        ModelsDevRefreshed = "models-dev.refreshed", Move = "move", Multiselect = "multiselect", Native = "native",
+        Active = "active", AgentSwitched = "agent-switched", Answered = "answered", Assistant = "assistant", At = "at",
+        Audio = "audio", Before = "before", Blob = "blob", Boolean = "boolean", Builtin = "builtin", Busy = "busy",
+        Cancelled = "cancelled", Choice = "choice", Code = "code", Codemode = "codemode", Command = "command",
+        Compaction = "compaction", Complete = "complete", Completed = "completed", Connected = "connected",
+        Credential = "credential", Cron = "cron", Delta = "delta", Detail = "detail", Directory = "directory",
+        Disabled = "disabled", Document = "document", Env = "env", Error = "error", Event = "event", Every = "every",
+        Expired = "expired", External = "external", Failed = "failed", File = "file", Git = "git", Idle = "idle",
+        Image = "image", Incompatible = "incompatible", Inline = "inline", Integer = "integer", Iroh = "iroh",
+        Json = "json", Key = "key", Local = "local", LocationSwitched = "location-switched", LogSynced = "log.synced",
+        ModelSwitched = "model-switched", Move = "move", Multiselect = "multiselect", Native = "native",
         NeedsAuth = "needs_auth", None = "none", Number = "number", Oauth = "oauth", Offline = "offline", Oidc = "oidc",
-        Online = "online", Package = "package", Pending = "pending", PermissionAsked = "permission.asked",
-        PermissionReplied = "permission.replied", PersistentPtyAdded = "persistent-pty.added",
-        PersistentPtyRemoved = "persistent-pty.removed", PersistentPtyUpdated = "persistent-pty.updated",
-        PluginUpdated = "plugin.updated", Predicate = "predicate", ProjectUpdated = "project.updated",
-        Prompt = "prompt", ProtocolError = "protocol-error", ProtocolMismatch = "protocol-mismatch",
-        ProviderUpdated = "provider.updated", PtyCreated = "pty.created", PtyDeleted = "pty.deleted",
-        PtyExited = "pty.exited", PtyUpdated = "pty.updated", Reasoning = "reasoning",
-        ReferenceUpdated = "reference.updated", Remote = "remote", Retry = "retry", Running = "running",
-        Score = "score", Sdk = "sdk", ServerConnected = "server.connected",
+        Online = "online", Package = "package", Pending = "pending", Predicate = "predicate", Prompt = "prompt",
+        ProtocolError = "protocol-error", ProtocolMismatch = "protocol-mismatch", Reasoning = "reasoning",
+        Remote = "remote", Retry = "retry", Running = "running", Score = "score", Sdk = "sdk",
         SessionAgentSelected = "session.agent.selected", SessionArchived = "session.archived",
-        SessionCompactionDelta = "session.compaction.delta", SessionCompactionEnded = "session.compaction.ended",
-        SessionCompactionFailed = "session.compaction.failed", SessionCompactionStarted = "session.compaction.started",
-        SessionCreated = "session.created", SessionDeleted = "session.deleted",
-        SessionExecutionFailed = "session.execution.failed",
+        SessionCompactionEnded = "session.compaction.ended", SessionCompactionFailed = "session.compaction.failed",
+        SessionCompactionStarted = "session.compaction.started", SessionCreated = "session.created",
+        SessionDeleted = "session.deleted", SessionExecutionFailed = "session.execution.failed",
         SessionExecutionInterrupted = "session.execution.interrupted",
         SessionExecutionStarted = "session.execution.started",
         SessionExecutionSucceeded = "session.execution.succeeded", SessionForked = "session.forked",
-        SessionIdle = "session.idle", SessionInboxCancelled = "session.inbox.cancelled",
-        SessionInboxDelivered = "session.inbox.delivered",
+        SessionInboxCancelled = "session.inbox.cancelled", SessionInboxDelivered = "session.inbox.delivered",
         SessionInboxDeliveryChanged = "session.inbox.delivery.changed", SessionInboxEnqueued = "session.inbox.enqueued",
         SessionInstructionsUpdated = "session.instructions.updated",
         SessionMessageContentUpdated = "session.message.content.updated",
         SessionMetadataUpdated = "session.metadata.updated", SessionModelSelected = "session.model.selected",
         SessionMoved = "session.moved", SessionPermissions = "session.permissions",
-        SessionReasoningDelta = "session.reasoning.delta", SessionReasoningEnded = "session.reasoning.ended",
-        SessionReasoningStarted = "session.reasoning.started", SessionRenamed = "session.renamed",
-        SessionRetryScheduled = "session.retry.scheduled", SessionRevertCleared = "session.revert.cleared",
-        SessionRevertCommitted = "session.revert.committed", SessionRevertStaged = "session.revert.staged",
-        SessionShellEnded = "session.shell.ended", SessionShellStarted = "session.shell.started",
-        SessionSkillActivated = "session.skill.activated", SessionStatus = "session.status",
+        SessionReasoningEnded = "session.reasoning.ended", SessionReasoningStarted = "session.reasoning.started",
+        SessionRenamed = "session.renamed", SessionRetryScheduled = "session.retry.scheduled",
+        SessionRevertCleared = "session.revert.cleared", SessionRevertCommitted = "session.revert.committed",
+        SessionRevertStaged = "session.revert.staged", SessionShellEnded = "session.shell.ended",
+        SessionShellStarted = "session.shell.started", SessionSkillActivated = "session.skill.activated",
         SessionStepEnded = "session.step.ended", SessionStepFailed = "session.step.failed",
         SessionStepFirstToken = "session.step.first-token", SessionStepStarted = "session.step.started",
         SessionStepStreamed = "session.step.streamed", SessionSynthetic = "session.synthetic",
-        SessionTextDelta = "session.text.delta", SessionTextEnded = "session.text.ended",
-        SessionTextStarted = "session.text.started", SessionToolCalled = "session.tool.called",
-        SessionToolDurable = "session.tool.durable", SessionToolFailed = "session.tool.failed",
-        SessionToolInputDelta = "session.tool.input.delta", SessionToolInputEnded = "session.tool.input.ended",
-        SessionToolInputStarted = "session.tool.input.started", SessionToolProgress = "session.tool.progress",
-        SessionToolSuccess = "session.tool.success", SessionUnarchived = "session.unarchived",
-        SessionUsageRecorded = "session.usage.recorded", SessionUsageUpdated = "session.usage.updated",
-        SessionViewed = "session.viewed", Shell = "shell", ShellCreated = "shell.created",
-        ShellDeleted = "shell.deleted", ShellExited = "shell.exited", Skill = "skill", SkillUpdated = "skill.updated",
-        Snapshot = "snapshot", Streaming = "streaming", String = "string", Subagent = "subagent", Summary = "summary",
-        Synthetic = "synthetic", System = "system", Text = "text", Through = "through", Tool = "tool",
-        TuiCommandExecute = "tui.command.execute", TuiPromptAppend = "tui.prompt.append",
-        TuiSessionSelect = "tui.session.select", TuiToastShow = "tui.toast.show", Unpaired = "unpaired", Uri = "uri",
-        Url = "url", User = "user", VcsBranchUpdated = "vcs.branch.updated", Video = "video", Webrtc = "webrtc",
-        WebsearchUpdated = "websearch.updated", Websocket = "websocket", WorktreeResolved = "worktree.resolved",
-        WorktreeUpdated = "worktree.updated",
+        SessionTextEnded = "session.text.ended", SessionTextStarted = "session.text.started",
+        SessionToolCalled = "session.tool.called", SessionToolDurable = "session.tool.durable",
+        SessionToolFailed = "session.tool.failed", SessionToolInputEnded = "session.tool.input.ended",
+        SessionToolInputStarted = "session.tool.input.started", SessionToolSuccess = "session.tool.success",
+        SessionUnarchived = "session.unarchived", SessionUsageRecorded = "session.usage.recorded",
+        SessionViewed = "session.viewed", Shell = "shell", Skill = "skill", Snapshot = "snapshot",
+        Streaming = "streaming", String = "string", Subagent = "subagent", Summary = "summary", Synthetic = "synthetic",
+        System = "system", Text = "text", Through = "through", Tool = "tool", Unpaired = "unpaired", Uri = "uri",
+        Url = "url", User = "user", Video = "video", Webrtc = "webrtc", Websocket = "websocket",
     }
 }

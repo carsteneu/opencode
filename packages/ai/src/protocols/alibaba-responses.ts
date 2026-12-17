@@ -37,8 +37,25 @@ const tools = {
   code_interpreter_call: { name: "code_interpreter", input: (item) => ({ code: item.code }) },
 } satisfies ResponsesHostedTools.Definitions
 
-export const protocol = Protocol.make({
+export const protocol = Protocol.extend(OpenResponses.protocol, {
   id: adapter.id,
+  nativeKeys: Object.keys(Options.fields),
+  from: Effect.fn("AlibabaResponses.fromRequest")(function* (req) {
+    const opts = yield* ProviderShared.validateWith(Schema.decodeUnknownEffect(Options))(req.native ?? {})
+    const body = yield* OpenResponses.fromRequestWithAdapter(req, adapter)
+    const choice = body.tool_choice
+    return {
+      ...body,
+      enable_thinking: opts.enableThinking,
+      previous_response_id: opts.previousResponseId,
+      conversation: opts.conversation,
+      // Model Studio expresses named selection through allowed_tools.
+      tool_choice:
+        typeof choice === "object" && choice.type === "function"
+          ? { type: "allowed_tools" as const, mode: "required" as const, tools: [choice] }
+          : choice,
+    }
+  }),
   lowersDocument: OpenResponses.lowersDocument,
   body: {
     from: Effect.fn("AlibabaResponses.fromRequest")(function* (req) {
@@ -76,7 +93,6 @@ export const protocol = Protocol.make({
       ),
     )
   }),
-  supportsEffortUpdates: OpenResponses.protocol.supportsEffortUpdates,
 })
 
 export const api = Api.http({

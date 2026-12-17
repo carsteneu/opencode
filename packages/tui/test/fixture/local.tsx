@@ -1,3 +1,4 @@
+import type { Clock } from "@opentui/core"
 import { testRender } from "@opentui/solid"
 import type { AgentInfo, ModelInfo, SessionInfo } from "@opencode/client"
 import path from "node:path"
@@ -32,6 +33,7 @@ export async function renderLocal(
     fetch?: FetchHandler
     cwd?: string
     paths?: Partial<TuiPaths>
+    clock?: Clock
   } = {},
 ) {
   const temporary = await tmpdir()
@@ -91,7 +93,7 @@ export async function renderLocal(
         </ArgsProvider>
       </TestTuiContexts>
     ),
-    { width: 100, height: 30, kittyKeyboard: true },
+    { width: 100, height: 30, kittyKeyboard: true, clock: input.clock },
   )
   await waitForModel(() => local !== undefined && local.model.ready)
   await data.location.sync()

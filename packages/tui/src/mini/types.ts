@@ -179,7 +179,7 @@ export type FooterState = {
   status: string
   notice: string
   model: string
-  usage: { tokens: number; percent?: number; cost?: number } | undefined
+  usage: { tokens: number; percent?: number; cacheHitPercent?: number; cost?: number } | undefined
   /** Epoch milliseconds when the current model wait began; absent once output has arrived. */
   waiting?: number
   first: boolean

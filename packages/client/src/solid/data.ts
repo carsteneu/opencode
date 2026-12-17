@@ -1368,6 +1368,7 @@ export function createData(config: CreateDataInput) {
           if (existing?.type === "assistant") {
             existing.agent = event.data.agent
             existing.model = event.data.model
+            existing.credentialID = event.data.credentialID
             existing.retry = undefined
             existing.error = undefined
             existing.finish = undefined
@@ -1390,6 +1391,7 @@ export function createData(config: CreateDataInput) {
             type: "assistant",
             agent: event.data.agent,
             model: event.data.model,
+            credentialID: event.data.credentialID,
             metadata: event.metadata,
             content: [],
             snapshot: event.data.snapshot ? { start: event.data.snapshot } : undefined,
@@ -1706,6 +1708,7 @@ export function createData(config: CreateDataInput) {
               status: "completed",
               reason: event.data.reason,
               model: event.data.model,
+              credentialID: event.data.credentialID,
               native: event.data.native,
               summary: event.data.text,
               cost: event.data.cost,
@@ -1719,6 +1722,7 @@ export function createData(config: CreateDataInput) {
             status: "completed",
             reason: event.data.reason,
             model: event.data.model,
+            credentialID: event.data.credentialID,
             native: event.data.native,
             summary: event.data.text,
             cost: event.data.cost,
