@@ -201,6 +201,34 @@ jobs:
           # Pinned so the release binary is built with the same Bun the dev branch expects.
           bun-version: "1.4.4"
 
+      # The CLI embeds the Rune Web bundle (the browser page `opencode serve` serves), and since
+      # upstream 2.6 it is no longer optional: the build refuses to start without it. Upstream
+      # builds it in its own job; the steps are the same, in this job so the artifact never has to
+      # travel between jobs.
+      - name: Install Rust toolchain
+        working-directory: packages/desktop
+        run: |
+          rustup toolchain install
+          rustup target add wasm32-unknown-unknown
+
+      - id: bindgen
+        name: Read wasm-bindgen version
+        working-directory: packages/desktop
+        run: echo "version=$(grep -A1 '^name = "wasm-bindgen"$' Cargo.lock | sed -n 's/^version = "\(.*\)"/\1/p')" >> "$GITHUB_OUTPUT"
+
+      - name: Install wasm-bindgen-cli
+        working-directory: packages/desktop
+        env:
+          WASM_BINDGEN_VERSION: ${{ steps.bindgen.outputs.version }}
+        run: cargo install wasm-bindgen-cli --version "$WASM_BINDGEN_VERSION" --locked
+
+      - name: Build Rune Web
+        working-directory: packages/desktop
+        shell: pwsh
+        env:
+          CARGO_INCREMENTAL: "0"
+        run: scripts/web.ps1 -NoServe -Out "$env:RUNNER_TEMP/web"
+
       - name: Add the fork remote
         # Only the publishing path touches the remote: with publish=false the script
         # exits before it reaches the `fork` remote (the git calls before that point are
@@ -228,6 +256,9 @@ jobs:
         # passes. The inputs go in through the environment rather than into shell source.
         env:
           GH_TOKEN: ${{ env.PUBLISH == 'true' && github.token || '' }}
+          # Built above; app-assets.ts refuses to build without it and has no default path that
+          # exists on a fresh checkout.
+          OPENCODE_WEB_DIR: ${{ runner.temp }}/web
         run: |
           set -euo pipefail
           if [ "$PUBLISH" = "true" ]; then
@@ -241,72 +272,4 @@ jobs:
         with:
           name: patched-binaries-${{ env.VERSION }}
           path: packages/cli/dist/patched-release/
-          if-no-files-found: error
-
-  # The fork's desktop, built from the same commit as the CLI above. It rebuilds the CLI
-  # instead of borrowing the publishing job's artifact: the desktop packs
-  # packages/cli/dist/<package> into its own resources and verifies it in afterPack, so it
-  # needs the package directory, not the renamed release binaries. This job creates no
-  # release — attaching the desktop assets to it belongs to packages/cli/script/patched-release.ts,
-  # which owns the channel contract.
-  build-desktop:
-    name: Build OCSpecial desktop (linux-x64)
-    runs-on: ubuntu-24.04
-    timeout-minutes: 120
-    needs: build-patched
-    permissions:
-      contents: read
-    env:
-      VERSION: ${{ github.event_name == 'push' && github.ref_type == 'tag' && github.ref_name || inputs.version }}
-    # The same group as the job above: a desktop build must not overlap a run that publishes
-    # the version it belongs to.
-    concurrency:
-      group: build-patched-v2
-      cancel-in-progress: false
-    steps:
-      - name: Checkout repository
-        uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4.3.1
-        with:
-          fetch-depth: 0
-          persist-credentials: false
-
-      - name: Setup Bun
-        uses: ./.github/actions/setup-bun
-        with:
-          bun-version: "1.4.4"
-
-      # Without a target filter the CLI build produces every target, including the
-      # avx2:false `cli-linux-x64-baseline` package the desktop bundles. OPENCODE_TARGET must
-      # stay off this step: the same variable filters this build to one target, and that
-      # filter matches `opencode-linux-x64` alone, which drops the baseline package.
-      # The version is the opposite case: without OPENCODE_VERSION the CLI stamps itself
-      # `0.0.0-<channel>-<run>`, and the desktop bundles that string as its own CLI version.
-      - name: Build the CLI the desktop bundles
-        working-directory: packages/cli
-        env:
-          BUN_COMPILE_RELEASE: bun-v1.4.4
-          OPENCODE_VERSION: ${{ env.VERSION }}
-          GH_TOKEN: ${{ github.token }} # read-only; raises the rate limit for Bun release downloads
-        run: |
-          set -euo pipefail
-          bun run build
-          rm -rf dist/.bun
-
-      - name: Build and pack the desktop
-        working-directory: packages/desktop
-        env:
-          OPENCODE_CHANNEL: special
-          OPENCODE_TARGET: linux-x64
-          # electron-builder stamps the version from here instead of rewriting package.json.
-          OPENCODE_VERSION: ${{ env.VERSION }}
-        run: |
-          set -euo pipefail
-          bun run build
-          bun run pack
-
-      - name: Upload the desktop packages
-        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
-        with:
-          name: patched-desktop-${{ env.VERSION }}
-          path: dist/desktop
           if-no-files-found: error
