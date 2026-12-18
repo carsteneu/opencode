@@ -271,8 +271,12 @@ if (plan.action === "create") {
       version,
       "--repo",
       ForkRelease.repository,
-      "--target",
-      head,
+      // Only on the branch route, where gh has to create the tag from this commit. On the tag
+      // route the tag exists and GitHub ignores target_commitish - but sending it still makes the
+      // request count as touching the workflow files the target commit carries, so GitHub asks
+      // for `workflows: write`, which the GITHUB_TOKEN does not have (403 Resource not
+      // accessible by integration, seen when the target commit changed .github/workflows).
+      ...(tag ? [] : ["--target", head]),
       "--title",
       `OpenCode ${version}`,
       "--notes",
