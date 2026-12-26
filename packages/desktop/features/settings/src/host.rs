@@ -43,11 +43,6 @@ pub trait SettingsHost: opencode_kernel::AppEnv + opencode_kernel::AppFeedback +
     fn can_write(&self) -> bool {
         false
     }
-    /// State of the `env_secrets` server flag for `server`: `None` while loading, `Some(true)`
-    /// when enabled, `Some(false)` when disabled/unsupported (`opencode#68325`).
-    fn env_secrets_flag(&self, _server: &ServerKey) -> Option<bool> {
-        None
-    }
     /// State of the `mcp_apps` server flag for `server`: `None` while loading or unavailable,
     /// `Some(true)` when enabled, `Some(false)` when disabled.
     fn mcp_apps_flag(&self, _server: &ServerKey) -> Option<bool> {
@@ -66,6 +61,8 @@ pub trait SettingsHost: opencode_kernel::AppEnv + opencode_kernel::AppFeedback +
     fn set_zoom_level(&mut self, _level: f32) {}
     /// Reconciles the shell layout after Layout or Tab position changes.
     fn sync_tab_layout(&mut self, _tx: &mut Tx) {}
+    /// Applies a changed Worktree setting to the open new-session tab.
+    fn sync_draft_worktree(&mut self) {}
     fn narrow(&self) -> bool {
         false
     }
@@ -208,6 +205,9 @@ pub trait SettingsHost: opencode_kernel::AppEnv + opencode_kernel::AppFeedback +
         tx.relaunch();
     }
     fn play_sound(&mut self, _id: &str) {}
+    /// Requests browser notification permission from an explicit user gesture when a notification
+    /// switch is enabled while permission is undecided (no-op on native platforms).
+    fn request_notification_permission(&mut self) {}
     fn developer_section(&self, _p: &Pal) -> Option<El> {
         None
     }
@@ -400,6 +400,10 @@ pub trait SettingsHost: opencode_kernel::AppEnv + opencode_kernel::AppFeedback +
         Vec::new()
     }
     fn run_server_add_menu_item(&mut self, _key: &str, _tx: &mut Tx) {}
+    fn server_row_menu_items(&self, _server_key: &str) -> Vec<(String, String, bool)> {
+        Vec::new()
+    }
+    fn run_server_row_menu_item(&mut self, _item_key: &str, _server_key: &str, _tx: &mut Tx) {}
     fn plugin_server_row(&self, _p: &Pal, _key: &str) -> Option<El> {
         None
     }

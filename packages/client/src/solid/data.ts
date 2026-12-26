@@ -26,8 +26,6 @@ import type {
   ReferenceInfo,
   SessionMessageInfo,
   SessionMessageAssistant,
-  SessionMessageAssistantReasoning,
-  SessionMessageAssistantText,
   SessionMessageAssistantTool,
   SessionInfo,
   SessionListInput,
@@ -248,6 +246,67 @@ function before(history: SessionMessageInfo[], fetched: SessionMessageInfo[]) {
   return at < 0 ? undefined : history.slice(0, at)
 }
 
+type PartChange = "updated" | "ended" | "progress"
+
+// A read can miss a live transition and still know more about a sibling part. Match the same
+// identities as the stream: a tool call ID, or a zero-based ordinal within text or reasoning.
+function mergeAssistant(
+  server: SessionMessageAssistant,
+  current: SessionMessageAssistant,
+  changes: ReadonlyMap<string, PartChange>,
+): SessionMessageAssistant {
+  const parts = (row: SessionMessageAssistant) => {
+    const ordinal = { text: 0, reasoning: 0 }
+    return new Map(
+      row.content.map((part) => [
+        part.type === "tool" ? `tool:${part.id}` : `${part.type}:${ordinal[part.type]++}`,
+        part,
+      ]),
+    )
+  }
+  const content = parts(server)
+  for (const [key, part] of parts(current)) {
+    const change = changes.get(`${current.id}:${key}`)
+    if (!change) continue
+    const read = content.get(key)
+    if (!read) {
+      content.set(key, part)
+      continue
+    }
+    if (read.type === "tool" && part.type === "tool") {
+      if (read.state.status === "completed" || read.state.status === "error") continue
+      if (
+        part.state.status === "streaming" &&
+        (read.state.status === "running" || read.state.input.length > part.state.input.length)
+      )
+        continue
+      if (part.state.status === "running" && read.state.status === "running") {
+        if (change === "progress")
+          content.set(key, { ...read, state: { ...read.state, metadata: part.state.metadata } })
+        continue
+      }
+      content.set(key, part)
+      continue
+    }
+    if (read.type === "tool" || part.type === "tool") continue
+    if (read.type === "reasoning" && read.time?.completed !== undefined) continue
+    if (server.time.completed !== undefined) continue
+    if (change === "ended" || part.text.length > read.text.length) content.set(key, part)
+  }
+  const latest = server.time.completed === undefined ? current : server
+  return {
+    ...latest,
+    // A retry can be scheduled or cleared after the failed step has already settled.
+    retry: current.time.completed !== undefined ? current.retry : latest.retry,
+    time: {
+      ...latest.time,
+      firstToken: server.time.firstToken ?? current.time.firstToken,
+      streamed: server.time.streamed ?? current.time.streamed,
+    },
+    content: [...content.values()],
+  }
+}
+
 // Returns the same message when there is nothing to drop, so the store keeps its objects.
 function omitMessageFileData(message: SessionMessageInfo): SessionMessageInfo {
   if (message.type !== "assistant" || !message.content.some(hasFileData)) return message
@@ -279,6 +338,7 @@ function createSync() {
     const entry: Pending = { promise: Promise.resolve(), invalidated: false, started: !wait }
     state.set(key, entry)
     const run = () => {
+      if (state.get(key) !== entry) return Promise.resolve()
       entry.started = true
       return load()
     }
@@ -309,6 +369,9 @@ function createSync() {
     pending(key: string) {
       const active = state.get(key)
       return active !== undefined && active !== true
+    },
+    forget(key: string) {
+      state.delete(key)
     },
     invalidate(key?: string) {
       if (key) {
@@ -427,6 +490,8 @@ export function createData(config: CreateDataInput) {
     Object.values(store.session.info).toSorted((a, b) => b.time.updated - a.time.updated),
   )
   const messageIndex = new Map<string, Map<string, number>>()
+  // A compaction keeps its start ID when it settles, so the index alone cannot recognize a replay.
+  const compactionSeq = new Map<string, number>()
   // Sessions whose transcript starts at a known place in the server's: a page read, or the session's creation.
   // Only these keep their older pages when the newest page is read again. A transcript that events alone built
   // has no cursor to the messages before it.
@@ -443,6 +508,18 @@ export function createData(config: CreateDataInput) {
   // once settled.
   const jobUpdates = new Map<string, Map<string, JobInfo | undefined>>()
   const pendingUpdates = new Map<string, Map<string, SessionInboxInfo | SessionInbox.Delivery | undefined>>()
+  const formUpdates = new Map<string, Map<string, FormInfo | undefined>>()
+  // Only new rows sit outside the history window. Updates to existing rows keep their place.
+  type MessageRead = {
+    rows: Map<string, "added" | "updated">
+    parts: Map<string, PartChange>
+    fallback?: string
+    missed?: boolean
+  }
+  const messageReads = new Map<string, MessageRead>()
+  // A move may race any number of family reads before we know which children they include.
+  type Move = Pick<SessionInfo, "location" | "projectID" | "subpath">
+  const sessionReads = new Set<Map<string, Move>>()
 
   function setSessionActive(sessionID: string, status: DataSessionStatus) {
     activeUpdates?.set(sessionID, status)
@@ -473,6 +550,7 @@ export function createData(config: CreateDataInput) {
   }
 
   function removeForm(sessionID: string, formID: string, ref?: LocationRef) {
+    formUpdates.get(sessionID)?.set(formID, undefined)
     const forms = store.session.form[sessionID]
     if (!forms) return false
     const location = ref && locationKey(ref)
@@ -616,20 +694,31 @@ export function createData(config: CreateDataInput) {
   // Text and reasoning parts whose start this client saw. A part already open when its message was
   // read comes back empty and missed its earlier deltas, so it waits for its ended event's full text.
   // A part that arrives with text already has its prefix, so later deltas still extend it.
-  const streaming = new Set<string>()
+  const streaming = new Map<string, "live" | "reloaded">()
   const streamKey = (kind: string, data: { assistantMessageID: string; ordinal: number }) =>
     `${data.assistantMessageID}:${kind}:${data.ordinal}`
-  const clearStreaming = (messageIDs: ReadonlySet<string>) => {
-    for (const key of streaming) if (messageIDs.has(key.slice(0, key.indexOf(":")))) streaming.delete(key)
+  const clearStreaming = (sessionID: string, keep?: (id: string, key: string) => boolean | undefined) => {
+    const ids = messageIndex.get(sessionID)
+    if (!ids) return
+    for (const key of streaming.keys()) {
+      const id = key.slice(0, key.indexOf(":"))
+      if (!ids.has(id)) continue
+      const state = keep?.(id, key)
+      if (state === undefined) streaming.delete(key)
+      if (state === false) streaming.set(key, "reloaded")
+    }
   }
   const message = {
+    changed(sessionID: string, id: string) {
+      const read = messageReads.get(sessionID)?.rows
+      if (read && !read.has(id)) read.set(id, messageIndex.get(sessionID)?.has(id) ? "updated" : "added")
+    },
     update(sessionID: string, fn: (messages: SessionMessageInfo[], index: Map<string, number>) => void) {
       setStore(
         "session",
         "message",
         produce((draft) => {
           fn((draft[sessionID] ??= []), index(sessionID))
-          trimMessages(sessionID, draft[sessionID])
         }),
       )
     },
@@ -639,47 +728,56 @@ export function createData(config: CreateDataInput) {
       messages.push(item)
     },
     insert(sessionID: string, item: SessionMessageInfo) {
-      message.update(sessionID, (draft, index) => message.append(draft, index, item))
+      message.update(sessionID, (draft, index) => {
+        if (!index.has(item.id)) messageReads.get(sessionID)?.rows.set(item.id, "added")
+        message.append(draft, index, item)
+      })
     },
-    // Streaming events target one assistant message and, within it, the latest part of a kind.
-    // A missing target means the row was never loaded or was evicted; the event is dropped.
+    // Missing rows stay unloaded; a concurrent transcript read revalidates missed durable events.
     editAssistant(sessionID: string, messageID: string, fn: (assistant: SessionMessageAssistant) => void) {
       if (!messageIndex.get(sessionID)?.has(messageID)) return
       message.update(sessionID, (draft, index) => {
         const position = index.get(messageID)
         const item = position === undefined ? undefined : draft[position]
-        if (item?.type === "assistant") fn(item)
+        if (item?.type !== "assistant") return
+        message.changed(sessionID, messageID)
+        fn(item)
       })
     },
-    editTool(sessionID: string, messageID: string, toolID: string, fn: (tool: SessionMessageAssistantTool) => void) {
-      message.editAssistant(sessionID, messageID, (assistant) => {
+    editTool(
+      event: Extract<OpenCodeEvent, { type: `session.tool.${string}` }>,
+      fn: (tool: SessionMessageAssistantTool) => PartChange | void,
+    ) {
+      message.editAssistant(event.data.sessionID, event.data.assistantMessageID, (assistant) => {
         const tool = assistant.content.findLast(
-          (item): item is SessionMessageAssistantTool => item.type === "tool" && item.id === toolID,
+          (item): item is SessionMessageAssistantTool => item.type === "tool" && item.id === event.data.id,
         )
-        if (tool) fn(tool)
+        if (!tool) {
+          if ("durable" in event && event.durable) message.missed(event.data.sessionID)
+          return
+        }
+        const change = fn(tool)
+        if (change) messageReads.get(event.data.sessionID)?.parts.set(`${assistant.id}:tool:${tool.id}`, change)
       })
     },
-    editText(sessionID: string, messageID: string, fn: (text: SessionMessageAssistantText) => void) {
-      message.editAssistant(sessionID, messageID, (assistant) => {
-        const text = assistant.content.findLast((item): item is SessionMessageAssistantText => item.type === "text")
-        if (text) fn(text)
-      })
-    },
-    editReasoning(sessionID: string, messageID: string, fn: (reasoning: SessionMessageAssistantReasoning) => void) {
-      message.editAssistant(sessionID, messageID, (assistant) => {
-        const reasoning = assistant.content.findLast(
-          (item): item is SessionMessageAssistantReasoning => item.type === "reasoning" && !item.time?.completed,
-        )
-        if (reasoning) fn(reasoning)
-      })
+    // A reconnect may have missed the assistant, a part start or the call preceding a result.
+    // Re-read once after the in-flight snapshot when a durable event cannot be applied.
+    missed(sessionID: string) {
+      const read = messageReads.get(sessionID)
+      if (!read || read.missed) return
+      read.missed = true
+      result.session.message.invalidate(sessionID)
+      refresh(() => result.session.message.sync(sessionID))
     },
     activeAssistant(messages: SessionMessageInfo[]) {
       const item = messages.findLast((item) => item.type === "assistant" && !item.time.completed)
       return item?.type === "assistant" ? item : undefined
     },
-    latestAssistant(messages: SessionMessageInfo[]) {
+    clearRetry(sessionID: string, messages: SessionMessageInfo[]) {
       const item = messages.findLast((item) => item.type === "assistant")
-      return item?.type === "assistant" ? item : undefined
+      if (item?.type !== "assistant" || !item.retry) return
+      message.changed(sessionID, item.id)
+      item.retry = undefined
     },
     shell(messages: SessionMessageInfo[], shellID: string) {
       const item = messages.findLast((item) => item.type === "shell" && item.shellID === shellID)
@@ -759,20 +857,36 @@ export function createData(config: CreateDataInput) {
     )
   }
 
-  function evictSession(sessionID: string) {
-    if (sessionOutbox.has(sessionID)) return
-    dropSessionDeltas(sessionID)
-    historyLoaded.delete(sessionID)
-    historyTrimmed.delete(sessionID)
-    sync.invalidate(`session.pending:${sessionID}`)
-    sync.invalidate(`session.message:${sessionID}`)
+  function syncMessages(sessionID: string, read: (live: MessageRead) => Promise<void>) {
+    return sync.run(`session.message:${sessionID}`, async () => {
+      const live: MessageRead = { rows: new Map(), parts: new Map() }
+      messageReads.set(sessionID, live)
+      try {
+        await read(live)
+      } finally {
+        if (messageReads.get(sessionID) === live) messageReads.delete(sessionID)
+      }
+    })
+  }
+
+  function clearTranscript(sessionID: string) {
+    sync.forget(`session.message:${sessionID}`)
+    messageReads.delete(sessionID)
     messageLoads.delete(sessionID)
+    compactionSeq.delete(sessionID)
+    clearStreaming(sessionID)
+    messageIndex.delete(sessionID)
     anchored.delete(sessionID)
     stranded.delete(sessionID)
+  }
+
+  function evictSession(sessionID: string) {
+    if (sessionOutbox.has(sessionID)) return
+    sync.invalidate(`session.pending:${sessionID}`)
+    clearTranscript(sessionID)
     // Keep unacknowledged submissions until their echo or rollback settles them.
     const pending = store.session.pending[sessionID]?.filter((item) => outbox.has(item.id)) ?? []
     const messages = store.session.message[sessionID]?.filter((item) => outbox.has(item.id)) ?? []
-    messageIndex.delete(sessionID)
     if (messages.length) messageIndex.set(sessionID, new Map(messages.map((item, index) => [item.id, index])))
     setStore(
       "session",
@@ -819,18 +933,13 @@ export function createData(config: CreateDataInput) {
 
   function removeSession(sessionID: string) {
     activeUpdates?.set(sessionID, undefined)
-    dropSessionDeltas(sessionID)
-    historyLoaded.delete(sessionID)
-    historyTrimmed.delete(sessionID)
     removeJobTree(sessionID)
     store.session.pending[sessionID]?.forEach((item) => outbox.delete(item.id))
-    messageIndex.delete(sessionID)
-    anchored.delete(sessionID)
-    stranded.delete(sessionID)
+    clearTranscript(sessionID)
+    formUpdates.delete(sessionID)
     sync.invalidate(`session:${sessionID}`)
     sync.invalidate(`session.family:${sessionID}`)
     sync.invalidate(`session.pending:${sessionID}`)
-    sync.invalidate(`session.message:${sessionID}`)
     sync.invalidate(`session.permission:${sessionID}`)
     sync.invalidate(`session.form:${sessionID}:`)
     setStore(
@@ -853,210 +962,19 @@ export function createData(config: CreateDataInput) {
     )
   }
 
-  // Fast-streaming models publish deltas faster than the renderer keeps up, and one store write
-  // per delta starves it (#36043). Deltas accumulate per message field and flush once per
-  // connection batch: connection.publish dispatches its queue synchronously, so a microtask flush
-  // lands right behind that batch. The window is the publish interval (10ms by default), not the
-  // socket chunk — several events coalesce into one write.
-  type DeltaField = "text" | "reasoning" | "toolInput"
-  type PendingDelta = {
-    readonly sessionID: string
-    readonly messageID: string
-    readonly field: DeltaField
-    readonly toolID: string
-    /** Entry in `streaming` for this part, so the mid-stream guard can run when the batch flushes. */
-    readonly streamingKey: string
-    readonly deltas: string[]
-  }
-  const pendingDeltas = new Map<string, PendingDelta>()
-  let deltaFlushScheduled = false
-
-  const deltaKey = (messageID: string, field: DeltaField, toolID = "") => `${messageID}|${field}|${toolID}`
-
-  function accumulateDelta(
-    sessionID: string,
-    messageID: string,
-    field: DeltaField,
-    delta: string,
-    streamingKey = "",
-    toolID = "",
-  ) {
-    const key = deltaKey(messageID, field, toolID)
-    const pending = pendingDeltas.get(key)
-    if (pending) pending.deltas.push(delta)
-    else pendingDeltas.set(key, { sessionID, messageID, field, toolID, streamingKey, deltas: [delta] })
-    scheduleDeltaFlush()
-  }
-
-  // Settle a field before the store moves on to a new part of it: the fragments land on the part
-  // they were streamed for, and nothing stays queued to land on the part that replaced it. A field
-  // replaced by a full value settles the same way — the full value overwrites right after.
-  function settleDeltas(messageID: string, field: DeltaField, toolID = "") {
-    const key = deltaKey(messageID, field, toolID)
-    const pending = pendingDeltas.get(key)
-    if (!pending) return
-    pendingDeltas.delete(key)
-    applyDelta(pending)
-  }
-
-  // A re-read of the transcript replaces the rows these were streamed for, and an evicted session
-  // has none left; the flush ordering is what normally prevents this (the flush drains pending
-  // deltas before an awaited re-read can publish), so this only guards the invariant.
-  function dropSessionDeltas(sessionID: string) {
-    for (const [key, pending] of pendingDeltas) if (pending.sessionID === sessionID) pendingDeltas.delete(key)
-  }
-
-  function applyDelta(item: PendingDelta) {
-    const delta = item.deltas.join("")
-    if (delta.length === 0) return
-    // A part opened before this client read its message comes back empty and missed the deltas before
-    // that read, so its tail would start the transcript mid-sentence: it waits for `ended`'s full text.
-    if (item.field === "text")
-      message.editText(item.sessionID, item.messageID, (text) => {
-        if (!streaming.has(item.streamingKey) && text.text === "") return
-        text.text += delta
-      })
-    else if (item.field === "reasoning")
-      message.editReasoning(item.sessionID, item.messageID, (reasoning) => {
-        if (!streaming.has(item.streamingKey) && reasoning.text === "") return
-        reasoning.text += delta
-      })
-    else
-      message.editTool(item.sessionID, item.messageID, item.toolID, (tool) => {
-        if (tool.state.status === "streaming") tool.state.input += delta
-      })
-  }
-
-  function flushDeltas() {
-    deltaFlushScheduled = false
-    if (pendingDeltas.size === 0) return
-    const pending = [...pendingDeltas.values()]
-    pendingDeltas.clear()
-    batch(() => pending.forEach(applyDelta))
-  }
-
-  function scheduleDeltaFlush() {
-    if (deltaFlushScheduled) return
-    deltaFlushScheduled = true
-    queueMicrotask(flushDeltas)
-  }
-
-  // The store keeps every hydrated page for a session. Bound the transcript retained for the
-  // active one: rows past the window drop off the oldest end together with the session's history
-  // cursor. The client cannot mint a cursor for an arbitrary message, so a frontier left behind
-  // the retained window would let the next backfill splice older rows across a gap. The session
-  // stays marked as trimmed instead: paging it again first re-derives a frontier from a fresh
-  // newest-first read (restoreTrimmedHistory), so scrolling up still reaches the session start
-  // while a session nobody scrolls keeps the bound. History the reader pulled in explicitly is
-  // never trimmed — it was asked for, and a jump to the start depends on it staying resident —
-  // and neither is a window held open while a page is in flight, so the frontier a pending page
-  // was sliced from cannot move under it.
-  const messageRowLimit = 100
-  const historyLoaded = new Set<string>()
-  const historyPaging = new Set<string>()
-  const historyTrimmed = new Set<string>()
-
-  function trimMessages(sessionID: string, messages: SessionMessageInfo[]) {
-    if (historyLoaded.has(sessionID) || historyPaging.has(sessionID)) return
-    const excess = messages.length - messageRowLimit
-    if (excess <= 0) return
-    messages.splice(0, excess)
-    const positions = index(sessionID)
-    positions.clear()
-    messages.forEach((message, position) => positions.set(message.id, position))
-    historyTrimmed.add(sessionID)
-    if (store.session.messageCursor[sessionID] !== undefined) setStore("session", "messageCursor", sessionID, undefined)
-  }
-
-  // Re-derive the history frontier of a trimmed session. Walk newest-first pages until the page
-  // holding the oldest retained row, splice only that page's older segment in front of the
-  // retained window, and adopt the page's next cursor. The segment ends exactly at the retained
-  // frontier, so it is contiguous by construction and no gap can be spliced across. The walk is
-  // bounded: a page without the frontier must contribute retained rows not walked past before,
-  // and cursors must not repeat — a server that cycles either ends the walk, as does a page with
-  // no retained row at all (the frontier is then gone from the server, or was never on it, and
-  // paging ends there). When the retained window moved under the walk, retry once against the
-  // current frontier instead of discarding the marker. With `defer` the segment is returned
-  // unpublished for loadMore(all) to publish together with the pages behind it, once; the
-  // marker then stays until that publication, so an abort discards the segment and the session
-  // stays pageable. Caller holds the window open (historyPaging).
-  async function restoreTrimmedHistory(
-    sessionID: string,
-    options?: { signal?: AbortSignal; beforePublish?: () => void; defer?: boolean },
-  ): Promise<{ cursor: string | undefined; grew: boolean; segment?: SessionMessageInfo[] } | undefined> {
-    const signal = options?.signal
-    for (let attempt = 0; attempt < 2; attempt++) {
-      const frontier = store.session.message[sessionID]?.[0]
-      if (!frontier) {
-        historyTrimmed.delete(sessionID)
-        return undefined
-      }
-      const seen = new Set<string>()
-      const walked = new Set<string>()
-      let cursor: string | undefined
-      do {
-        if (cursor) {
-          if (seen.has(cursor)) break
-          seen.add(cursor)
-        }
-        const response = await api().message.list(
-          cursor ? { sessionID, limit: 200, cursor } : { sessionID, limit: 200, order: "desc" },
-          { signal },
-        )
-        if (signal?.aborted) return undefined
-        const page = response.data.map(stored).toReversed()
-        const at = page.findIndex((message) => message.id === frontier.id)
-        if (at < 0) {
-          const retained = new Set((store.session.message[sessionID] ?? []).map((message) => message.id))
-          const fresh = page.filter((message) => retained.has(message.id) && !walked.has(message.id))
-          if (fresh.length === 0) break
-          fresh.forEach((message) => walked.add(message.id))
-          cursor = response.cursor.next ?? undefined
-          continue
-        }
-        const next = response.cursor.next ?? undefined
-        // A re-read can have replaced the rows while the page was in flight: only splice while the
-        // retained frontier is the one the page was walked to, and no other cursor has taken over.
-        const existing = store.session.message[sessionID] ?? []
-        if (!historyTrimmed.has(sessionID) || existing[0]?.id !== frontier.id) {
-          return { cursor: store.session.messageCursor[sessionID], grew: false }
-        }
-        if (store.session.messageCursor[sessionID] !== undefined) {
-          return { cursor: store.session.messageCursor[sessionID], grew: false }
-        }
-        const ids = new Set(existing.map((message) => message.id))
-        const segment = page.slice(0, at).filter((message) => !ids.has(message.id))
-        if (options?.defer) return { cursor: next, grew: segment.length > 0, segment }
-        const messages = [...segment, ...existing]
-        const grew = messages.length > existing.length
-        if (!grew) {
-          historyTrimmed.delete(sessionID)
-          setStore("session", "messageCursor", sessionID, next)
-          return { cursor: next, grew }
-        }
-        batch(() => {
-          options?.beforePublish?.()
-          historyLoaded.add(sessionID)
-          historyTrimmed.delete(sessionID)
-          messageIndex.set(sessionID, new Map(messages.map((message, position) => [message.id, position])))
-          setStore("session", "message", sessionID, reconcile(messages))
-          setStore("session", "messageCursor", sessionID, next)
-        })
-        return { cursor: next, grew }
-      } while (cursor)
-      const current = store.session.message[sessionID]?.[0]
-      const diverged =
-        historyTrimmed.has(sessionID) &&
-        store.session.messageCursor[sessionID] === undefined &&
-        current !== undefined &&
-        current.id !== frontier.id
-      if (!diverged) break
-    }
-    historyTrimmed.delete(sessionID)
-    return undefined
-  }
-
   function handleEvent(event: OpenCodeEvent) {
+    if (
+      "durable" in event &&
+      event.durable &&
+      event.type !== "session.step.started" &&
+      "assistantMessageID" in event.data &&
+      !messageIndex.get(event.data.sessionID)?.has(event.data.assistantMessageID)
+    )
+      message.missed(event.data.sessionID)
+    if (event.type === "session.compaction.ended" || event.type === "session.compaction.failed") {
+      if ((compactionSeq.get(event.data.sessionID) ?? -1) >= event.durable.seq) return
+      compactionSeq.set(event.data.sessionID, event.durable.seq)
+    }
     switch (event.type) {
       case "server.connected": {
         const updates = new Map<string, DataSessionStatus | undefined>()
@@ -1227,6 +1145,12 @@ export function createData(config: CreateDataInput) {
           setStore("session", "info", event.data.sessionID, "time", "archived", undefined)
         return
       case "session.moved": {
+        const move = {
+          location: event.data.location,
+          projectID: event.data.projectID,
+          subpath: event.data.subpath,
+        }
+        sessionReads.forEach((moves) => moves.set(event.data.sessionID, move))
         const current = store.session.info[event.data.sessionID]
         if (current) {
           const previous = {
@@ -1234,15 +1158,11 @@ export function createData(config: CreateDataInput) {
             projectID: current.projectID,
             subpath: current.subpath,
           }
-          setStore("session", "info", event.data.sessionID, "location", event.data.location)
-          setStore("session", "info", event.data.sessionID, "projectID", event.data.projectID)
-          setStore("session", "info", event.data.sessionID, "subpath", event.data.subpath)
+          setStore("session", "info", event.data.sessionID, move)
           message.insert(event.data.sessionID, {
             id: SessionMessage.ID.fromEvent(event.id),
             type: "location-switched",
-            location: event.data.location,
-            projectID: event.data.projectID,
-            subpath: event.data.subpath,
+            ...move,
             previous,
             time: { created: event.created },
           })
@@ -1279,6 +1199,7 @@ export function createData(config: CreateDataInput) {
           if (position === undefined) return
           const existing = draft[position]
           if (!existing || !admitted) return
+          messageReads.get(event.data.sessionID)?.rows.set(existing.id, "added")
           existing.time.created = event.created
           draft.splice(position, 1)
           draft.push(existing)
@@ -1365,6 +1286,12 @@ export function createData(config: CreateDataInput) {
         message.update(event.data.sessionID, (draft, index) => {
           const position = index.get(event.data.assistantMessageID)
           const existing = position === undefined ? undefined : draft[position]
+          if (
+            existing?.type === "assistant" &&
+            (existing.time.completed !== undefined || event.data.started <= existing.time.created)
+          )
+            return
+          message.changed(event.data.sessionID, event.data.assistantMessageID)
           if (existing?.type === "assistant") {
             existing.agent = event.data.agent
             existing.model = event.data.model
@@ -1382,10 +1309,12 @@ export function createData(config: CreateDataInput) {
             return
           }
           const currentAssistant = message.activeAssistant(draft)
-          if (currentAssistant) currentAssistant.time.completed = event.created
+          if (currentAssistant) {
+            message.changed(event.data.sessionID, currentAssistant.id)
+            currentAssistant.time.completed = event.created
+          }
           // A failed stream can project retry state onto an assistant that already completed.
-          const latestAssistant = message.latestAssistant(draft)
-          if (latestAssistant) latestAssistant.retry = undefined
+          message.clearRetry(event.data.sessionID, draft)
           message.append(draft, index, {
             id: event.data.assistantMessageID,
             type: "assistant",
@@ -1442,32 +1371,60 @@ export function createData(config: CreateDataInput) {
         })
         return
       case "session.text.started":
-        settleDeltas(event.data.assistantMessageID, "text")
-        message.editAssistant(event.data.sessionID, event.data.assistantMessageID, (assistant) => {
-          streaming.add(streamKey("text", event.data))
-          assistant.content.push({ type: "text", text: "" })
-        })
-        return
+      case "session.reasoning.started":
       case "session.text.delta":
-        accumulateDelta(
-          event.data.sessionID,
-          event.data.assistantMessageID,
-          "text",
-          event.data.delta,
-          streamKey("text", event.data),
-        )
-        return
+      case "session.reasoning.delta":
       case "session.text.ended":
-        // Settle first: the queued fragments belong to the part that is ending.
-        settleDeltas(event.data.assistantMessageID, "text")
-        streaming.delete(streamKey("text", event.data))
-        message.editText(event.data.sessionID, event.data.assistantMessageID, (text) => {
-          text.text = event.data.text
+      case "session.reasoning.ended":
+        message.editAssistant(event.data.sessionID, event.data.assistantMessageID, (assistant) => {
+          const kind = event.type.startsWith("session.text.") ? "text" : "reasoning"
+          const parts =
+            kind === "text"
+              ? assistant.content.filter((part) => part.type === "text")
+              : assistant.content.filter((part) => part.type === "reasoning")
+          const key = streamKey(kind, event.data)
+          const changes = messageReads.get(event.data.sessionID)?.parts
+          if (event.type === "session.text.started" || event.type === "session.reasoning.started") {
+            if (event.data.ordinal < parts.length) return
+            if (event.data.ordinal > parts.length) return message.missed(event.data.sessionID)
+            streaming.set(key, "live")
+            changes?.set(key, "updated")
+            assistant.content.push(
+              event.type === "session.text.started"
+                ? { type: "text", text: "" }
+                : { type: "reasoning", text: "", native: event.data.native, time: { created: event.created } },
+            )
+            return
+          }
+          const part = parts[event.data.ordinal]
+          if (part?.type === "reasoning" && part.time?.completed !== undefined) return
+          if (event.type === "session.text.delta" || event.type === "session.reasoning.delta") {
+            if (!part || assistant.time.completed !== undefined || event.data.ordinal !== parts.length - 1) return
+            if (streaming.get(key) !== "live" && part.text === "") return
+            part.text += event.data.delta
+            changes?.set(key, "updated")
+            return
+          }
+          const reloaded = streaming.get(key) === "reloaded"
+          streaming.delete(key)
+          if (!part) {
+            // A reload can replace a stream we saw start with just its empty placeholder.
+            const last = parts.at(-1)
+            if (reloaded && !messageReads.has(event.data.sessionID) && last?.type === "text" && last.text === "")
+              last.text = event.data.text
+            return message.missed(event.data.sessionID)
+          }
+          part.text = event.data.text
+          changes?.set(key, "ended")
+          if (part.type === "text") return
+          part.time = { created: part.time?.created ?? event.created, completed: event.created }
+          if (event.data.native !== undefined) part.native = event.data.native
         })
         return
       case "session.tool.input.started":
-        settleDeltas(event.data.assistantMessageID, "toolInput", event.data.id)
         message.editAssistant(event.data.sessionID, event.data.assistantMessageID, (assistant) => {
+          if (assistant.content.some((part) => part.type === "tool" && part.id === event.data.id)) return
+          messageReads.get(event.data.sessionID)?.parts.set(`${assistant.id}:tool:${event.data.id}`, "updated")
           assistant.content.push({
             type: "tool",
             id: event.data.id,
@@ -1478,43 +1435,39 @@ export function createData(config: CreateDataInput) {
         })
         return
       case "session.tool.input.delta":
-        accumulateDelta(
-          event.data.sessionID,
-          event.data.assistantMessageID,
-          "toolInput",
-          event.data.delta,
-          "",
-          event.data.id,
-        )
-        return
-      case "session.tool.input.ended":
-        settleDeltas(event.data.assistantMessageID, "toolInput", event.data.id)
-        message.editTool(event.data.sessionID, event.data.assistantMessageID, event.data.id, (tool) => {
-          if (tool.state.status === "streaming") tool.state.input = event.data.text
+        message.editTool(event, (tool) => {
+          if (tool.state.status !== "streaming") return
+          tool.state.input += event.data.delta
+          return "updated"
         })
         return
-      case "session.tool.input.progress":
-        message.editTool(event.data.sessionID, event.data.assistantMessageID, event.data.id, (tool) => {
-          if (tool.state.status === "streaming") tool.state.received = event.data.received
+      case "session.tool.input.ended":
+        message.editTool(event, (tool) => {
+          if (tool.state.status !== "streaming") return
+          tool.state.input = event.data.text
+          return "ended"
         })
         return
       case "session.tool.called":
-        settleDeltas(event.data.assistantMessageID, "toolInput", event.data.id)
-        message.editTool(event.data.sessionID, event.data.assistantMessageID, event.data.id, (tool) => {
+        message.editTool(event, (tool) => {
+          if (tool.state.status !== "streaming") return
           tool.time.ran = event.created
           tool.executed = event.data.executed
           tool.native = event.data.native
           tool.state = { status: "running", input: event.data.input, metadata: {} }
+          return "updated"
         })
         return
       case "session.tool.progress":
-        message.editTool(event.data.sessionID, event.data.assistantMessageID, event.data.id, (tool) => {
-          if (tool.state.status === "running") tool.state.metadata = event.data.metadata
+        message.editTool(event, (tool) => {
+          if (tool.state.status !== "running") return
+          tool.state.metadata = event.data.metadata
+          return "progress"
         })
         return
       case "session.tool.success":
-        settleDeltas(event.data.assistantMessageID, "toolInput", event.data.id)
-        message.editTool(event.data.sessionID, event.data.assistantMessageID, event.data.id, (tool) => {
+        message.editTool(event, (tool) => {
+          if (tool.state.status === "streaming") return message.missed(event.data.sessionID)
           if (tool.state.status !== "running") return
           tool.state = {
             status: "completed",
@@ -1525,11 +1478,11 @@ export function createData(config: CreateDataInput) {
           tool.executed = event.data.executed || tool.executed === true
           if (event.data.native) tool.native = { ...tool.native, ...event.data.native }
           tool.time.completed = event.created
+          return "ended"
         })
         return
       case "session.tool.failed":
-        settleDeltas(event.data.assistantMessageID, "toolInput", event.data.id)
-        message.editTool(event.data.sessionID, event.data.assistantMessageID, event.data.id, (tool) => {
+        message.editTool(event, (tool) => {
           if (tool.state.status !== "streaming" && tool.state.status !== "running") return
           tool.state = {
             status: "error",
@@ -1541,37 +1494,7 @@ export function createData(config: CreateDataInput) {
           tool.executed = event.data.executed || tool.executed === true
           if (event.data.native) tool.native = { ...tool.native, ...event.data.native }
           tool.time.completed = event.created
-        })
-        return
-      case "session.reasoning.started":
-        settleDeltas(event.data.assistantMessageID, "reasoning")
-        message.editAssistant(event.data.sessionID, event.data.assistantMessageID, (assistant) => {
-          streaming.add(streamKey("reasoning", event.data))
-          assistant.content.push({
-            type: "reasoning",
-            text: "",
-            native: event.data.native,
-            time: { created: event.created },
-          })
-        })
-        return
-      case "session.reasoning.delta":
-        accumulateDelta(
-          event.data.sessionID,
-          event.data.assistantMessageID,
-          "reasoning",
-          event.data.delta,
-          streamKey("reasoning", event.data),
-        )
-        return
-      case "session.reasoning.ended":
-        // Settle first: the queued fragments belong to the part that is ending.
-        settleDeltas(event.data.assistantMessageID, "reasoning")
-        streaming.delete(streamKey("reasoning", event.data))
-        message.editReasoning(event.data.sessionID, event.data.assistantMessageID, (reasoning) => {
-          reasoning.text = event.data.text
-          reasoning.time = { created: reasoning.time?.created ?? event.created, completed: event.created }
-          if (event.data.native !== undefined) reasoning.native = event.data.native
+          return "ended"
         })
         return
       case "session.retry.scheduled":
@@ -1586,10 +1509,11 @@ export function createData(config: CreateDataInput) {
         result.session.invalidate(event.data.sessionID)
         refresh(() => result.session.sync(event.data.sessionID))
         return
-      case "session.compaction.started":
+      case "session.compaction.started": {
         if (event.data.inputID) removePending(event.data.sessionID, event.data.inputID)
+        const id = event.data.inputID ?? SessionMessage.ID.fromEvent(event.id)
         message.insert(event.data.sessionID, {
-          id: event.data.inputID ?? SessionMessage.ID.fromEvent(event.id),
+          id,
           type: "compaction",
           status: "running",
           reason: event.data.reason,
@@ -1598,14 +1522,12 @@ export function createData(config: CreateDataInput) {
         })
         if (event.data.inputID) compacting.get(event.data.sessionID)?.observed.add(event.data.inputID)
         return
+      }
       case "session.execution.succeeded":
       case "session.execution.failed":
       case "session.execution.interrupted":
         setSessionActive(event.data.sessionID, "idle")
-        message.update(event.data.sessionID, (draft) => {
-          const latestAssistant = message.latestAssistant(draft)
-          if (latestAssistant) latestAssistant.retry = undefined
-        })
+        message.update(event.data.sessionID, (draft) => message.clearRetry(event.data.sessionID, draft))
         if (event.type === "session.execution.interrupted" && event.data.reason === "shutdown") return
         // Mirror the projected idle marker so turn boundaries match before the next message read.
         message.insert(event.data.sessionID, {
@@ -1703,6 +1625,8 @@ export function createData(config: CreateDataInput) {
         message.update(event.data.sessionID, (draft, index) => {
           const position = draft.findLastIndex((item) => item.type === "compaction" && item.status === "running")
           const current = draft[position]
+          const id = current?.id ?? SessionMessage.ID.fromEvent(event.id)
+          message.changed(event.data.sessionID, id)
           if (current?.type === "compaction") {
             Object.assign(current, {
               status: "completed",
@@ -1716,8 +1640,10 @@ export function createData(config: CreateDataInput) {
             })
             return
           }
+          const read = messageReads.get(event.data.sessionID)
+          if (read) read.fallback ??= id
           message.append(draft, index, {
-            id: SessionMessage.ID.fromEvent(event.id),
+            id,
             type: "compaction",
             status: "completed",
             reason: event.data.reason,
@@ -1747,10 +1673,13 @@ export function createData(config: CreateDataInput) {
             tokens: event.data.tokens,
             time: current?.type === "compaction" ? current.time : { created: event.created },
           }
+          message.changed(event.data.sessionID, failed.id)
           if (current?.type === "compaction") {
             draft[position] = failed
             return
           }
+          const read = messageReads.get(event.data.sessionID)
+          if (read && !event.data.inputID) read.fallback ??= failed.id
           message.append(draft, index, failed)
         })
         if (event.data.inputID) compacting.get(event.data.sessionID)?.observed.add(event.data.inputID)
@@ -1830,6 +1759,7 @@ export function createData(config: CreateDataInput) {
         refreshLocation("vcs", result.location.vcs, location)
         break
       case "form.created":
+        formUpdates.get(event.data.form.sessionID)?.set(event.data.form.id, event.data.form)
         if (store.session.form[event.data.form.sessionID]?.some((form) => form.id === event.data.form.id)) break
         setStore("session", "form", event.data.form.sessionID, [
           ...(store.session.form[event.data.form.sessionID] ?? []),
@@ -2352,25 +2282,34 @@ export function createData(config: CreateDataInput) {
       sync(sessionID: string, options?: { children?: boolean }) {
         return sync.run(options?.children ? `session.family:${sessionID}` : `session:${sessionID}`, async () => {
           const started = deletionEpoch
-          const [info, children] = await Promise.all([
-            api().session.get({ sessionID }).catch(evictMissing),
-            options?.children ? listChildren({ parentID: sessionID, order: "desc", limit: CHILD_PAGE }) : [],
-          ])
-          const sessions = [info, ...children].filter((session) => (deletedAt.get(session.id) ?? 0) <= started)
-          batch(() => {
-            setStore(
-              "session",
-              "info",
-              produce((draft) => {
-                for (const session of sessions) draft[session.id] = session
-              }),
-            )
-            for (const session of sessions) {
-              clearDeleted(session.id)
-              sync.complete(`session:${session.id}`)
-              registerSession(session.id)
-            }
-          })
+          const moves = new Map<string, Move>()
+          sessionReads.add(moves)
+          try {
+            const [info, children] = await Promise.all([
+              api().session.get({ sessionID }).catch(evictMissing),
+              options?.children ? listChildren({ parentID: sessionID, order: "desc", limit: CHILD_PAGE }) : [],
+            ])
+            const sessions = [info, ...children].filter((session) => (deletedAt.get(session.id) ?? 0) <= started)
+            batch(() => {
+              setStore(
+                "session",
+                "info",
+                produce((draft) => {
+                  for (const session of sessions) {
+                    const move = moves.get(session.id)
+                    draft[session.id] = move ? { ...session, ...move } : session
+                  }
+                }),
+              )
+              for (const session of sessions) {
+                clearDeleted(session.id)
+                sync.complete(`session:${session.id}`)
+                registerSession(session.id)
+              }
+            })
+          } finally {
+            sessionReads.delete(moves)
+          }
         })
       },
       invalidate(sessionID: string) {
@@ -2403,15 +2342,18 @@ export function createData(config: CreateDataInput) {
           )
         },
         sync(sessionID: string) {
-          return sync.run(`session.message:${sessionID}`, async () => {
-            const started = deletionEpoch
+          return syncMessages(sessionID, async (live) => {
             // The loaded messages that are where the server has them, oldest first. An input's row sits where it was
             // admitted until its delivery moves it, so it is not history.
             const history = () => {
               if (!anchored.has(sessionID)) return []
               const inputs = new Set(result.session.input.list(sessionID))
               return (store.session.message[sessionID] ?? []).filter(
-                (item) => !outbox.has(item.id) && !inputs.has(item.id) && !stranded.get(sessionID)?.has(item.id),
+                (item) =>
+                  live.rows.get(item.id) !== "added" &&
+                  !outbox.has(item.id) &&
+                  !inputs.has(item.id) &&
+                  !stranded.get(sessionID)?.has(item.id),
               )
             }
             const newest = await api()
@@ -2421,7 +2363,7 @@ export function createData(config: CreateDataInput) {
                 order: "desc",
               })
               .catch(evictMissing)
-            if ((deletedAt.get(sessionID) ?? 0) > started) return
+            if (messageReads.get(sessionID) !== live) return
             const pages = [newest]
             const read = () => pages.flatMap((page) => page.data).toReversed()
             // More than one page arrived while its events were missed, so messages lie between the newest page and
@@ -2431,7 +2373,7 @@ export function createData(config: CreateDataInput) {
               const next = pages.at(-1)?.cursor.next
               if (!next || !apart(history(), read())) break
               pages.push(await api().message.list({ sessionID, limit, cursor: next }).catch(evictMissing))
-              if ((deletedAt.get(sessionID) ?? 0) > started) return
+              if (messageReads.get(sessionID) !== live) return
             }
             const fetched = read().map(stored)
             // A kept message that was still running may have changed while its events were missed.
@@ -2447,7 +2389,33 @@ export function createData(config: CreateDataInput) {
                 )
               ).flatMap((item) => (item ? [[item.id, item] as const] : [])),
             )
-            if ((deletedAt.get(sessionID) ?? 0) > started) return
+            if (messageReads.get(sessionID) !== live) return
+            // A late join can see the settlement before the running compaction is indexed.
+            // Keep the start's identity and position, just as an in-place settlement would.
+            if (live.fallback) {
+              const settled = result.session.message.get(sessionID, live.fallback)
+              const row = fetched.findLast((item) => item.type === "compaction")
+              if (row?.status === "running" && settled?.type === "compaction" && settled.status !== "running") {
+                fetched[fetched.indexOf(row)] = {
+                  ...settled,
+                  id: row.id,
+                  time: row.time,
+                  metadata: row.metadata ?? settled.metadata,
+                }
+                live.rows.delete(settled.id)
+              } else if (
+                row &&
+                settled?.type === "compaction" &&
+                row.id !== settled.id &&
+                row.reason === settled.reason &&
+                ((row.status === "completed" && settled.status === "completed" && row.summary === settled.summary) ||
+                  (row.status === "failed" && settled.status === "failed" && row.error.type === settled.error.type))
+              ) {
+                // A previous compaction can have the same outcome. Let a fresh page resolve the identity.
+                live.rows.delete(settled.id)
+                message.missed(sessionID)
+              }
+            }
             // Same protection as the pending sync: a re-fetch racing an
             // admission must not wipe its local transcript row.
             const ids = new Set(fetched.map((item) => item.id))
@@ -2457,42 +2425,64 @@ export function createData(config: CreateDataInput) {
               ),
             )
             const local = (store.session.message[sessionID] ?? []).filter(
-              (item) => !ids.has(item.id) && (outbox.has(item.id) || admitted.has(item.id)),
+              (item) =>
+                !ids.has(item.id) &&
+                (outbox.has(item.id) || admitted.has(item.id) || live.rows.get(item.id) === "added"),
             )
             // The pages the reader loaded stay when the fetched messages start inside them: the messages before
             // that point cannot have been removed, since a revert removes from its boundary to the end.
-            const kept = before(history(), fetched)?.map((item) => refreshed.get(item.id) ?? item)
-            const messages = [...(kept ?? []), ...fetched, ...local]
+            const kept = before(history(), fetched)
+            const latest = (item: SessionMessageInfo) => {
+              if (!live.rows.has(item.id)) return item
+              const current = result.session.message.get(sessionID, item.id)
+              if (item.type === "assistant" && current?.type === "assistant") {
+                // A missed retry start means the live events may belong to a newer attempt.
+                // Revalidate once instead of merging content across attempts.
+                if (item.time.created > current.time.created) {
+                  message.missed(sessionID)
+                  // Keep an answer that already settled on screen until the fresh read arrives.
+                  return item.time.completed === undefined && current.time.completed !== undefined ? current : item
+                }
+                if (item.time.created < current.time.created) return current
+                return mergeAssistant(item, current, live.parts)
+              }
+              if (item.type === "compaction" && item.status === "running" && current?.type === "compaction")
+                return current
+              return item
+            }
+            const messages = [
+              ...(kept ?? []).map((item) => {
+                const read = refreshed.get(item.id)
+                return read ? latest(read) : item
+              }),
+              ...fetched.map(latest),
+              ...local,
+            ]
             // The transcript only holds delivered input, so a pending row it contains missed its
             // inbox.delivered event (and maybe its enqueued echo) while the event stream was down.
             const delivered = [...admitted].filter((id) => ids.has(id))
             batch(() => {
-              // The response replaces the transcript, so nothing accumulated against the old rows
-              // may still land on top of it, and no earlier page survives it.
-              dropSessionDeltas(sessionID)
-              historyLoaded.delete(sessionID)
               delivered.forEach((id) => {
                 outbox.delete(id)
                 removePending(sessionID, id)
               })
               anchored.add(sessionID)
               stranded.delete(sessionID)
-              // A reload can replace a part whose stream this client was following with the server's empty read.
-              clearStreaming(new Set(messages.map((message) => message.id)))
-              messageIndex.set(sessionID, new Map(messages.map((message, index) => [message.id, index])))
+              // Reloaded streams wait for full values. Streams updated during the read retain their prefixes.
+              const next = new Map(messages.map((message, index) => [message.id, index]))
+              clearStreaming(sessionID, (id, key) => {
+                const item = messages[next.get(id) ?? -1]
+                if (item?.type === "assistant" && item.time.completed === undefined) return live.parts.has(key)
+              })
+              messageIndex.set(sessionID, next)
               setStore("session", "message", sessionID, reconcile(messages))
-              // Kept pages keep the cursor to the page before them. Without kept pages the
-              // re-minted cursor is authoritative again, so a trimmed marker left over from the
-              // replaced rows must not outlive it.
-              if (!kept) {
-                historyTrimmed.delete(sessionID)
-                setStore("session", "messageCursor", sessionID, pages.at(-1)?.cursor.next ?? undefined)
-              }
+              // Kept pages keep the cursor to the page before them.
+              if (!kept) setStore("session", "messageCursor", sessionID, pages.at(-1)?.cursor.next ?? undefined)
             })
           })
         },
         more(sessionID: string) {
-          return store.session.messageCursor[sessionID] !== undefined || historyTrimmed.has(sessionID)
+          return store.session.messageCursor[sessionID] !== undefined
         },
         loading(sessionID: string) {
           return store.session.messageLoading[sessionID] ?? false
@@ -2524,36 +2514,13 @@ export function createData(config: CreateDataInput) {
             if ((!options?.all && published) || signal?.aborted) return
           }
           const cursor = store.session.messageCursor[sessionID]
-          if ((!cursor && !historyTrimmed.has(sessionID)) || signal?.aborted) return
-          historyPaging.add(sessionID)
+          if (!cursor || signal?.aborted) return
           setStore("session", "messageLoading", sessionID, true)
+          const owns = (): boolean => messageLoads.get(sessionID) === request
           const request = (async () => {
-            // A trimmed session has no cursor to page from: restore its frontier first, then
-            // continue with the page behind it (or stop here when the restore already spliced
-            // a segment in — one publication per call, like one page per call).
-            let paging = store.session.messageCursor[sessionID]
-            let segment: SessionMessageInfo[] = []
-            let deferred = false
-            if (!paging) {
-              const restored = await restoreTrimmedHistory(sessionID, {
-                signal,
-                beforePublish: options?.beforePublish,
-                // An all-the-way jump publishes once: the restored segment rides along
-                // with the pages behind it instead of publishing on its own first.
-                defer: options?.all,
-              })
-              if (!restored || signal?.aborted) return
-              paging = restored.cursor
-              segment = restored.segment ?? []
-              deferred = restored.segment !== undefined
-              if (!paging && segment.length === 0) return restored.grew
-              if (restored.grew && !options?.all) return true
-            }
-            const fetched: SessionMessageInfo[] = [...segment].reverse()
-            const seen = new Set(paging ? [paging] : [])
-            let next: string | undefined = paging
+            const fetched: SessionMessageInfo[] = []
+            let next: string | undefined = cursor
             do {
-              if (!next) break
               const response = await api().message.list(
                 {
                   sessionID,
@@ -2562,33 +2529,19 @@ export function createData(config: CreateDataInput) {
                 },
                 { signal },
               )
-              if (signal?.aborted) return
+              if (signal?.aborted || !owns()) return
               fetched.push(...response.data.map(stored))
               next = response.cursor.next ?? undefined
               if (!options?.all) break
-              if (next) {
-                // A cycling cursor ends the walk with what was fetched contiguously.
-                if (seen.has(next)) {
-                  next = undefined
-                  break
-                }
-                seen.add(next)
-              }
             } while (next)
-            // A re-read while the page was in flight replaced the rows and re-minted the frontier
-            // it was sliced from, so the page starts below rows the store no longer holds. Splicing
-            // it in would leave those rows as a gap, and the re-minted cursor would carry the gap
-            // forward. A trim cannot be the cause: the window is held open while paging.
-            if (store.session.messageCursor[sessionID] !== (deferred ? undefined : paging)) return
+            // A newer read replaced the transcript this page continues, so the page no longer adjoins it.
+            if (store.session.messageCursor[sessionID] !== cursor) return
             // A jump through history publishes once, not once per page of offscreen messages.
             const existing = store.session.message[sessionID] ?? []
             const ids = new Set(existing.map((item) => item.id))
             const messages = [...fetched.reverse().filter((item) => !ids.has(item.id)), ...existing]
             batch(() => {
               options?.beforePublish?.()
-              if (messages.length > existing.length) historyLoaded.add(sessionID)
-              // The published cursor is authoritative now, marker or not.
-              historyTrimmed.delete(sessionID)
               messageIndex.set(sessionID, new Map(messages.map((item, position) => [item.id, position])))
               setStore("session", "message", sessionID, reconcile(messages))
               setStore("session", "messageCursor", sessionID, next)
@@ -2599,8 +2552,7 @@ export function createData(config: CreateDataInput) {
               if (!signal?.aborted) throw error
             })
             .finally(() => {
-              historyPaging.delete(sessionID)
-              setStore("session", "messageLoading", sessionID, false)
+              if (owns()) setStore("session", "messageLoading", sessionID, false)
             })
           track(messageLoads, sessionID, request)
           await request
@@ -2623,6 +2575,8 @@ export function createData(config: CreateDataInput) {
             const started = deletionEpoch
             const list = await api().permission.list({ sessionID }).catch(evictMissing)
             if ((deletedAt.get(sessionID) ?? 0) > started) return
+            // Most synced sessions have nothing pending; storing an empty list still wakes every family reader.
+            if (list.length === 0 && !store.session.permission[sessionID]?.length) return
             setStore("session", "permission", sessionID, list)
           })
         },
@@ -2670,10 +2624,21 @@ export function createData(config: CreateDataInput) {
               ])
               return
             }
-            const started = deletionEpoch
-            const list = await api().session.form.list({ sessionID }).catch(evictMissing)
-            if ((deletedAt.get(sessionID) ?? 0) > started) return
-            setStore("session", "form", sessionID, list)
+            const updates = new Map<string, FormInfo | undefined>()
+            formUpdates.set(sessionID, updates)
+            try {
+              const list = await api().session.form.list({ sessionID }).catch(evictMissing)
+              if (formUpdates.get(sessionID) !== updates) return
+              if (!list.length && !updates.size && !store.session.form[sessionID]?.length) return
+              const forms = new Map(list.map((item) => [item.id, item]))
+              updates.forEach((form, id) => {
+                if (form) forms.set(id, form)
+                else forms.delete(id)
+              })
+              setStore("session", "form", sessionID, [...forms.values()])
+            } finally {
+              formUpdates.delete(sessionID)
+            }
           })
         },
         invalidate(sessionID: string, ref?: LocationRef) {

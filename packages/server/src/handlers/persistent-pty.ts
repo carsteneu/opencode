@@ -30,7 +30,6 @@ import { makeArtifact } from "./artifact"
 import { makeBlob } from "./blob"
 import { makeBrowserTunnel } from "./experimental/browser-tunnel"
 import { makeAutomation } from "./automation"
-import { makeEnvSecret } from "./env-secret"
 import { makeJob } from "./job"
 import { makeScratch } from "./location"
 import { makeMachine, makeMachineLink } from "./machine"
@@ -74,7 +73,6 @@ export const PersistentPtyHandler = HttpApiBuilder.group(Api, "server.experiment
     const machineLink = yield* makeMachineLink
     const browserTunnel = yield* makeBrowserTunnel
     const push = yield* makePush
-    const envSecret = yield* makeEnvSecret
 
     return handlers
       .handleRaw("media.get", (ctx) => mediaGet(ctx.params.hash, ctx.request))
@@ -86,7 +84,7 @@ export const PersistentPtyHandler = HttpApiBuilder.group(Api, "server.experiment
       .handle("blob.remove", (ctx) => blob.remove(ctx.params.blobID))
       .handleRaw("browser.tunnel", (ctx) => browserTunnel(ctx.request))
       .handle("job.list", (ctx) => job.list(ctx.query))
-      .handle("job.cancel", (ctx) => job.cancel(ctx.params.id))
+      .handle("job.cancel", (ctx) => job.cancel(ctx.params.id, ctx.query))
       .handleRaw("machine.link", (ctx) => machineLink(ctx.request))
       .handle("machine.list", () => machine.list())
       .handle("machine.add", (ctx) => machine.add(ctx.payload))
@@ -112,9 +110,6 @@ export const PersistentPtyHandler = HttpApiBuilder.group(Api, "server.experiment
       .handle("space.subscribe", (ctx) => space.subscribe(ctx.payload))
       .handle("space.unsubscribe", (ctx) => space.unsubscribe(ctx.payload))
       .handle("space.reset", () => space.reset())
-      .handle("secret.list", (ctx) => envSecret.list(ctx.query, ctx.request))
-      .handle("secret.set", (ctx) => envSecret.set(ctx.payload, ctx.request))
-      .handle("secret.remove", (ctx) => envSecret.remove(ctx.query, ctx.request))
       .handle("artifacts.providers", (ctx) => artifact.providers(ctx.query, ctx.request))
       .handle("artifacts.list", (ctx) => artifact.list(ctx.query, ctx.request))
       .handle("artifacts.create", (ctx) => artifact.create(ctx.query, ctx.payload, ctx.request))
