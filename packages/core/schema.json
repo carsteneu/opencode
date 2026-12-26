@@ -1,8 +1,8 @@
 {
   "version": "7",
   "dialect": "sqlite",
-  "id": "84cdee43-fdf1-4e5d-a919-5e126244029f",
-  "prevIds": ["6814a1c8-6a05-4747-aee2-8518bfc79597"],
+  "id": "e8675261-df8f-4c65-9402-aa2097f02da7",
+  "prevIds": ["84cdee43-fdf1-4e5d-a919-5e126244029f"],
   "ddl": [
     {
       "name": "account_state",
@@ -3847,6 +3847,68 @@
       "name": "session_part_session_message_idx",
       "entityType": "indexes",
       "table": "session_part"
+    },
+    {
+      "columns": [
+        {
+          "value": "time_updated",
+          "isExpression": false
+        },
+        {
+          "value": "id",
+          "isExpression": false
+        }
+      ],
+      "isUnique": false,
+      "where": null,
+      "origin": "manual",
+      "name": "session_v2_time_updated_id_idx",
+      "entityType": "indexes",
+      "table": "session_v2"
+    },
+    {
+      "columns": [
+        {
+          "value": "project_id",
+          "isExpression": false
+        },
+        {
+          "value": "time_updated",
+          "isExpression": false
+        },
+        {
+          "value": "id",
+          "isExpression": false
+        }
+      ],
+      "isUnique": false,
+      "where": null,
+      "origin": "manual",
+      "name": "session_v2_project_time_updated_id_idx",
+      "entityType": "indexes",
+      "table": "session_v2"
+    },
+    {
+      "columns": [
+        {
+          "value": "directory",
+          "isExpression": false
+        },
+        {
+          "value": "time_updated",
+          "isExpression": false
+        },
+        {
+          "value": "id",
+          "isExpression": false
+        }
+      ],
+      "isUnique": false,
+      "where": null,
+      "origin": "manual",
+      "name": "session_v2_directory_time_updated_id_idx",
+      "entityType": "indexes",
+      "table": "session_v2"
     },
     {
       "columns": [
