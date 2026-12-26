@@ -1448,6 +1448,11 @@ export function createData(config: CreateDataInput) {
           return "ended"
         })
         return
+      case "session.tool.input.progress":
+        message.editTool(event, (tool) => {
+          if (tool.state.status === "streaming") tool.state.received = event.data.received
+        })
+        return
       case "session.tool.called":
         message.editTool(event, (tool) => {
           if (tool.state.status !== "streaming") return
