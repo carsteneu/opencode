@@ -17,6 +17,7 @@ struct Inner {
     session: SessionID,
     panel: View,
     title: Text,
+    title_actions: View,
     docked: View,
     overlay: View,
     content: View,
@@ -53,6 +54,15 @@ enum Place {
 pub fn mount(tui: &Tui, row: &View, session: &SessionID) -> Sidebar {
     let app = &tui.app;
     let title = Text::new(app, "").bold();
+    let title_actions = View::new(app).row().shrink(0.0).gap(1);
+    let title_row = View::new(app)
+        .row()
+        .shrink(0.0)
+        .gap(1)
+        .padding_edge(Edge::Right, 2)
+        .padding_edge(Edge::Bottom, 1)
+        .child(&title)
+        .child(&title_actions);
     let content = View::new(app).column().shrink(0.0).gap(1).padding_edge(Edge::Right, 1);
     let scroll = ScrollBox::new(app).axes(false, true).scrollbars(false).grow(1.0).min_height(0);
     opencode_tui_ui::scroll::apply(&scroll, crate::dialogs::scroll_config(&tui.settings.info()));
@@ -66,7 +76,7 @@ pub fn mount(tui: &Tui, row: &View, session: &SessionID) -> Sidebar {
         .shrink(0.0)
         .padding_edge(Edge::Top, 1)
         .padding_x(2)
-        .child(&View::new(app).shrink(0.0).padding_edge(Edge::Right, 2).padding_edge(Edge::Bottom, 1).child(&title))
+        .child(&title_row)
         .child(&scroll)
         .child(&footer);
     let docked = View::new(app).column().shrink(0.0).width(width).min_width(0).min_height(0).visible(false);
@@ -87,6 +97,7 @@ pub fn mount(tui: &Tui, row: &View, session: &SessionID) -> Sidebar {
         session: session.clone(),
         panel,
         title,
+        title_actions,
         docked,
         overlay,
         content,
@@ -206,6 +217,7 @@ impl Inner {
     fn mount_slots(&self, tui: &Tui) -> Vec<SlotMount> {
         let input = SlotInput { session_id: Some(self.session.0.clone()), ..SlotInput::default() };
         vec![
+            crate::plugins::host::slot(tui, &self.title_actions, slot::SIDEBAR_TITLE_ACTIONS, &input),
             crate::plugins::host::slot(tui, &self.content, slot::SIDEBAR_CONTENT, &input),
             crate::plugins::host::slot(tui, &self.footer, slot::SIDEBAR_FOOTER, &input),
         ]

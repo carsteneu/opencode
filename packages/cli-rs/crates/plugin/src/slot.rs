@@ -13,9 +13,10 @@ pub const SESSION_COMPOSER_TOP: &str = "session.composer.top";
 pub const SESSION_PANEL: &str = "session.panel";
 pub const SIDEBAR_CONTENT: &str = "sidebar.content";
 pub const SIDEBAR_FOOTER: &str = "sidebar.footer";
+pub const SIDEBAR_TITLE_ACTIONS: &str = "sidebar.title.actions";
 
 /// Every path the host publishes. A path contains every path it prefixes.
-pub const PATHS: [&str; 10] = [
+pub const PATHS: [&str; 11] = [
     APP,
     HOME_FOOTER,
     HOME_FOOTER_STATUS,
@@ -26,6 +27,7 @@ pub const PATHS: [&str; 10] = [
     SESSION_PANEL,
     SIDEBAR_CONTENT,
     SIDEBAR_FOOTER,
+    SIDEBAR_TITLE_ACTIONS,
 ];
 
 /// What a slot passes to every claim that renders in it: the union of the `SlotMap` inputs. A path fills
