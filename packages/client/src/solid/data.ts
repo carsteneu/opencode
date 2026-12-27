@@ -922,6 +922,8 @@ export function createData(config: CreateDataInput) {
 
   const deltaKey = (messageID: string, field: DeltaField, toolID = "") => `${messageID}|${field}|${toolID}`
 
+  // Fragments append to the last part of their field (editText/editReasoning use findLast), so
+  // every path that opens or ends a part must settle first — see the settle sites in handleEvent.
   function accumulateDelta(
     sessionID: string,
     messageID: string,
@@ -1618,9 +1620,18 @@ export function createData(config: CreateDataInput) {
       case "session.text.delta":
       case "session.reasoning.delta":
       case "session.text.ended":
-      case "session.reasoning.ended":
+      case "session.reasoning.ended": {
+        const kind = event.type.startsWith("session.text.") ? "text" : "reasoning"
+        // Settle before the store moves: the fragments land on the part they were streamed for.
+        // Outside the produce below, so the settle's own write never nests inside another one.
+        if (
+          event.type === "session.text.started" ||
+          event.type === "session.reasoning.started" ||
+          event.type === "session.text.ended" ||
+          event.type === "session.reasoning.ended"
+        )
+          settleDeltas(event.data.assistantMessageID, kind === "text" ? "text" : "reasoning")
         message.editAssistant(event.data.sessionID, event.data.assistantMessageID, (assistant) => {
-          const kind = event.type.startsWith("session.text.") ? "text" : "reasoning"
           const parts =
             kind === "text"
               ? assistant.content.filter((part) => part.type === "text")
@@ -1628,7 +1639,6 @@ export function createData(config: CreateDataInput) {
           const key = streamKey(kind, event.data)
           const changes = messageReads.get(event.data.sessionID)?.parts
           if (event.type === "session.text.started" || event.type === "session.reasoning.started") {
-            settleDeltas(event.data.assistantMessageID, kind === "text" ? "text" : "reasoning")
             if (event.data.ordinal < parts.length) return
             if (event.data.ordinal > parts.length) return message.missed(event.data.sessionID)
             streaming.set(key, "live")
@@ -1654,7 +1664,6 @@ export function createData(config: CreateDataInput) {
             )
             return
           }
-          settleDeltas(event.data.assistantMessageID, kind === "text" ? "text" : "reasoning")
           const reloaded = streaming.get(key) === "reloaded"
           streaming.delete(key)
           if (!part) {
@@ -1671,6 +1680,7 @@ export function createData(config: CreateDataInput) {
           if (event.data.native !== undefined) part.native = event.data.native
         })
         return
+      }
       case "session.tool.input.started":
         settleDeltas(event.data.assistantMessageID, "toolInput", event.data.id)
         message.editAssistant(event.data.sessionID, event.data.assistantMessageID, (assistant) => {
