@@ -241,14 +241,11 @@ fn setup(setup: &mut abi::Setup) -> Result<(), String> {
     // Answers are captured whether or not the block is on screen: a completed turn may answer a
     // sent note while the sidebar is closed.
     let s = state.clone();
-    setup.on_event(
-        &["session.step.ended", "session.message.content.updated"],
-        move |host, event| {
-            let Some(session) = s.routed(host) else { return };
-            let _ = event;
-            s.capture(host, &session);
-        },
-    );
+    setup.on_event(&["session.step.ended", "session.message.content.updated"], move |host, event| {
+        let Some(session) = s.routed(host) else { return };
+        let _ = event;
+        s.capture(host, &session);
+    });
     let s = state.clone();
     setup.on_reply(move |host, id, reply| s.reply(host, id, reply));
     Ok(())
