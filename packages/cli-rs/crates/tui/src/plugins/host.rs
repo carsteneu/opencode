@@ -1375,6 +1375,8 @@ fn builtins(external: Vec<Builtin>) -> Vec<Builtin> {
         super::sidebar_notes::plugin().into(),
         super::sidebar_identity::plugin().into(),
         super::sidebar_title_rename::plugin().into(),
+        super::sidebar_agents::plugin().into(),
+        super::session_replay::plugin().into(),
         super::prompt_home_end::plugin().into(),
         super::prompt_tokens::plugin().into(),
         super::sidebar_footer::plugin().into(),

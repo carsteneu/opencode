@@ -1,4 +1,5 @@
 pub mod approve;
+pub mod bounded_diff;
 pub mod btw;
 pub mod diffs;
 pub mod fallback;
@@ -12,6 +13,8 @@ pub mod panel;
 pub mod prompt_footer;
 pub mod prompt_home_end;
 pub mod prompt_tokens;
+pub mod session_replay;
+pub mod sidebar_agents;
 pub mod sidebar_context;
 pub mod sidebar_footer;
 pub mod sidebar_identity;
