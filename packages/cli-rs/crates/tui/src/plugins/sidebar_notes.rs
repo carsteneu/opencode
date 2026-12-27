@@ -242,7 +242,7 @@ fn setup(setup: &mut abi::Setup) -> Result<(), String> {
     // sent note while the sidebar is closed.
     let s = state.clone();
     setup.on_event(
-        &["session.message.completed", "session.message.updated", "session.message.created"],
+        &["session.step.ended", "session.message.content.updated"],
         move |host, event| {
             let Some(session) = s.routed(host) else { return };
             let _ = event;

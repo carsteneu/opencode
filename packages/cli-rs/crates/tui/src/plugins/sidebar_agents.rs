@@ -63,7 +63,7 @@ fn setup(setup: &mut abi::Setup) -> Result<(), String> {
     let s = state.clone();
     setup.command(Command::new(FOLD), move |host, _input| {
         let _ = host;
-        expanded(&s);
+        s.expanded.set(!s.expanded.get());
     });
 
     let s = state.clone();
