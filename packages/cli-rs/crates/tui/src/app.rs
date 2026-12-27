@@ -74,6 +74,10 @@ pub struct Tui {
     pub(crate) resume: RefCell<Vec<String>>,
     /// The one pending release of the terminal to another program.
     pub(crate) foreground: crate::features::foreground::Foreground,
+    /// When the guarded exit key (`app.exit`: ctrl+c/ctrl+d/leader-q) last armed the
+    /// two-press guard, as an `Instant`; `None` while disarmed. `/exit` and the palette
+    /// choice leave at once (`app.quit`); only the key is guarded, as in the TS fork.
+    pub(crate) exit_armed_at: Cell<Option<std::time::Instant>>,
     /// The custom-theme scans asked for so far; only the last one's result applies ([`discover_themes`]).
     theme_scans: Cell<u64>,
     /// The selected theme's name as the plugins last heard of it.
@@ -552,6 +556,32 @@ impl opencode_tui_ui::bind::WeakRef for Tui {
     }
 }
 
+/// The two-press exit guard's window: a second guarded press within it fires.
+const EXIT_GUARD_WINDOW: Duration = Duration::from_millis(2000);
+
+/// One press of the guarded exit key: `true` when it fires (the second press
+/// inside the window), arming the guard and asking to press again otherwise.
+/// Typing disarms it through the same `exit_armed_at` the prompt clears.
+fn guarded_exit(tui: &Tui) -> bool {
+    let now = std::time::Instant::now();
+    if exit_guard_press(tui.exit_armed_at.get(), now, EXIT_GUARD_WINDOW) {
+        tui.exit_armed_at.set(None);
+        return true;
+    }
+    tui.exit_armed_at.set(Some(now));
+    tui.toasts.show(
+        ToastOptions::new(Variant::Info, "Press ctrl+c again to exit")
+            .title("Press ctrl+c again to exit")
+            .duration(EXIT_GUARD_WINDOW),
+    );
+    false
+}
+
+/// The TS `createExitGuard.press` rule, pure: fires inside the window.
+fn exit_guard_press(armed_at: Option<std::time::Instant>, now: std::time::Instant, window: Duration) -> bool {
+    armed_at.is_some_and(|armed| now.duration_since(armed) < window)
+}
+
 /// Builds the TUI on `app`. The returned handle owns it; drop it after the app stops.
 pub fn mount(app: &App, deps: Deps) -> Rc<Tui> {
     mount_with(app, deps, Args::default())
@@ -665,6 +695,7 @@ pub fn mount_with(app: &App, deps: Deps, args: Args) -> Rc<Tui> {
         title: Default::default(),
         resume: Default::default(),
         foreground: Default::default(),
+        exit_armed_at: Cell::new(None),
         theme_scans: Cell::new(0),
         theme_selected: RefCell::default(),
         session_links: Default::default(),
@@ -895,7 +926,10 @@ fn install_keys(tui: &Rc<Tui>) {
     let weak = tui.weak();
     let command = |id: &str, run: fn(&Tui)| TuiCommand::new(id, bind!(weak, |tui, _, _| run(&tui))).bind(Bind::Off);
     let commands = KeymapLayer::global(vec![
-        command("app.exit", |tui| {
+        // `/exit` and a palette pick are deliberate: they leave at once. The guarded key
+        // (`app.exit`, bound by `exit` below) leaves only on the second press within the
+        // window, as the TS fork's exit guard does.
+        command("app.quit", |tui| {
             crate::features::title::clear(tui);
             crate::features::attention::program_status::clear(tui);
             crate::features::program_resume::clear(tui);
@@ -905,6 +939,17 @@ fn install_keys(tui: &Rc<Tui>) {
         .group("System")
         .palette()
         .slash(slash("exit", &["quit", "q"])),
+        command("app.exit", |tui| {
+            if guarded_exit(&tui) {
+                crate::features::title::clear(tui);
+                crate::features::attention::program_status::clear(tui);
+                crate::features::program_resume::clear(tui);
+                tui.app.quit();
+            }
+        })
+        .title("Exit the app")
+        .group("System")
+        .bind(Bind::Off),
         command("help.show", |tui| help::show(&tui.dialogs))
             .title("Help")
             .group("System")
@@ -1006,6 +1051,7 @@ fn app_commands() -> Vec<String> {
             "theme.mode.lock",
             "help.show",
             "docs.open",
+            "app.quit",
             "app.exit",
             "app.debug",
             "app.console",
@@ -1227,6 +1273,16 @@ mod tests {
 
     fn state(status: Status) -> State {
         State { status, attempt: 0, error: None }
+    }
+
+    #[test]
+    fn the_exit_guard_fires_only_on_a_second_press_within_the_window() {
+        let start = std::time::Instant::now();
+        let window = Duration::from_millis(2000);
+        assert!(!exit_guard_press(None, start, window));
+        assert!(!exit_guard_press(Some(start), start + Duration::from_millis(3000), window));
+        assert!(exit_guard_press(Some(start), start + Duration::from_millis(1999), window));
+        assert!(!exit_guard_press(Some(start), start + window, window));
     }
 
     #[test]
