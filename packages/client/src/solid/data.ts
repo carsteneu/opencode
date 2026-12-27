@@ -26,6 +26,8 @@ import type {
   ReferenceInfo,
   SessionMessageInfo,
   SessionMessageAssistant,
+  SessionMessageAssistantReasoning,
+  SessionMessageAssistantText,
   SessionMessageAssistantTool,
   SessionInfo,
   SessionListInput,
@@ -719,6 +721,7 @@ export function createData(config: CreateDataInput) {
         "message",
         produce((draft) => {
           fn((draft[sessionID] ??= []), index(sessionID))
+          trimMessages(sessionID, draft[sessionID])
         }),
       )
     },
@@ -758,6 +761,20 @@ export function createData(config: CreateDataInput) {
         }
         const change = fn(tool)
         if (change) messageReads.get(event.data.sessionID)?.parts.set(`${assistant.id}:tool:${tool.id}`, change)
+      })
+    },
+    editText(sessionID: string, messageID: string, fn: (text: SessionMessageAssistantText) => void) {
+      message.editAssistant(sessionID, messageID, (assistant) => {
+        const text = assistant.content.findLast((item): item is SessionMessageAssistantText => item.type === "text")
+        if (text) fn(text)
+      })
+    },
+    editReasoning(sessionID: string, messageID: string, fn: (reasoning: SessionMessageAssistantReasoning) => void) {
+      message.editAssistant(sessionID, messageID, (assistant) => {
+        const reasoning = assistant.content.findLast(
+          (item): item is SessionMessageAssistantReasoning => item.type === "reasoning" && !item.time?.completed,
+        )
+        if (reasoning) fn(reasoning)
       })
     },
     // A reconnect may have missed the assistant, a part start or the call preceding a result.
@@ -858,6 +875,8 @@ export function createData(config: CreateDataInput) {
   }
 
   function syncMessages(sessionID: string, read: (live: MessageRead) => Promise<void>) {
+    // A re-read replaces the rows pending fragments were streamed for, so they land first.
+    flushDeltas()
     return sync.run(`session.message:${sessionID}`, async () => {
       const live: MessageRead = { rows: new Map(), parts: new Map() }
       messageReads.set(sessionID, live)
@@ -870,6 +889,9 @@ export function createData(config: CreateDataInput) {
   }
 
   function clearTranscript(sessionID: string) {
+    dropSessionDeltas(sessionID)
+    historyLoaded.delete(sessionID)
+    historyTrimmed.delete(sessionID)
     sync.forget(`session.message:${sessionID}`)
     messageReads.delete(sessionID)
     messageLoads.delete(sessionID)
@@ -879,6 +901,227 @@ export function createData(config: CreateDataInput) {
     anchored.delete(sessionID)
     stranded.delete(sessionID)
   }
+
+  // Fast-streaming models publish deltas faster than the renderer keeps up, and one store write
+  // per delta starves it (#36043). Deltas accumulate per message field and flush once per
+  // connection batch: connection.publish dispatches its queue synchronously, so a microtask flush
+  // lands right behind that batch. The window is the publish interval (10ms by default), not the
+  // socket chunk — several events coalesce into one write.
+  type DeltaField = "text" | "reasoning" | "toolInput"
+  type PendingDelta = {
+    readonly sessionID: string
+    readonly messageID: string
+    readonly field: DeltaField
+    readonly toolID: string
+    /** Entry in `streaming` for this part, so the mid-stream guard can run when the batch flushes. */
+    readonly streamingKey: string
+    readonly deltas: string[]
+  }
+  const pendingDeltas = new Map<string, PendingDelta>()
+  let deltaFlushScheduled = false
+
+  const deltaKey = (messageID: string, field: DeltaField, toolID = "") => `${messageID}|${field}|${toolID}`
+
+  function accumulateDelta(
+    sessionID: string,
+    messageID: string,
+    field: DeltaField,
+    delta: string,
+    streamingKey = "",
+    toolID = "",
+  ) {
+    const key = deltaKey(messageID, field, toolID)
+    const pending = pendingDeltas.get(key)
+    if (pending) pending.deltas.push(delta)
+    else pendingDeltas.set(key, { sessionID, messageID, field, toolID, streamingKey, deltas: [delta] })
+    scheduleDeltaFlush()
+  }
+
+  // Settle a field before the store moves on to a new part of it: the fragments land on the part
+  // they were streamed for, and nothing stays queued to land on the part that replaced it. A field
+  // replaced by a full value settles the same way — the full value overwrites right after.
+  function settleDeltas(messageID: string, field: DeltaField, toolID = "") {
+    const key = deltaKey(messageID, field, toolID)
+    const pending = pendingDeltas.get(key)
+    if (!pending) return
+    pendingDeltas.delete(key)
+    applyDelta(pending)
+  }
+
+  // A re-read of the transcript replaces the rows these were streamed for, and an evicted session
+  // has none left; the flush ordering is what normally prevents this (the flush drains pending
+  // deltas before an awaited re-read can publish), so this only guards the invariant.
+  function dropSessionDeltas(sessionID: string) {
+    for (const [key, pending] of pendingDeltas) if (pending.sessionID === sessionID) pendingDeltas.delete(key)
+  }
+
+  function applyDelta(item: PendingDelta) {
+    const delta = item.deltas.join("")
+    if (delta.length === 0) return
+    // A part opened before this client read its message comes back empty and missed the deltas before
+    // that read, so its tail would start the transcript mid-sentence: it waits for `ended`'s full text.
+    if (item.field === "text")
+      message.editText(item.sessionID, item.messageID, (text) => {
+        if (streaming.get(item.streamingKey) !== "live" && text.text === "") return
+        messageReads.get(item.sessionID)?.parts.set(item.streamingKey, "updated")
+        text.text += delta
+      })
+    else if (item.field === "reasoning")
+      message.editReasoning(item.sessionID, item.messageID, (reasoning) => {
+        if (streaming.get(item.streamingKey) !== "live" && reasoning.text === "") return
+        messageReads.get(item.sessionID)?.parts.set(item.streamingKey, "updated")
+        reasoning.text += delta
+      })
+    else
+      message.editAssistant(item.sessionID, item.messageID, (assistant) => {
+        const tool = assistant.content.findLast(
+          (part): part is SessionMessageAssistantTool => part.type === "tool" && part.id === item.toolID,
+        )
+        if (tool?.state.status !== "streaming") return
+        tool.state.input += delta
+        messageReads.get(item.sessionID)?.parts.set(`${item.messageID}:tool:${item.toolID}`, "updated")
+      })
+  }
+
+  function flushDeltas() {
+    deltaFlushScheduled = false
+    if (pendingDeltas.size === 0) return
+    const pending = [...pendingDeltas.values()]
+    pendingDeltas.clear()
+    batch(() => pending.forEach(applyDelta))
+  }
+
+
+  // A read must see every delta dispatched so far, not only those a microtask has flushed: a caller
+  // that reads right after an event (a test emitting into its listener, a one-shot client) would
+  // otherwise observe the part before its latest fragments. Inside a publish batch the flush is
+  // already queued behind the batch, so this only fires for unbatched dispatch.
+  function flushDeltasForRead() {
+    if (pendingDeltas.size === 0) return
+    flushDeltas()
+  }
+
+  function scheduleDeltaFlush() {
+    if (deltaFlushScheduled) return
+    deltaFlushScheduled = true
+    queueMicrotask(flushDeltas)
+  }
+
+  // The store keeps every hydrated page for a session. Bound the transcript retained for the
+  // active one: rows past the window drop off the oldest end together with the session's history
+  // cursor. The client cannot mint a cursor for an arbitrary message, so a frontier left behind
+  // the retained window would let the next backfill splice older rows across a gap. The session
+  // stays marked as trimmed instead: paging it again first re-derives a frontier from a fresh
+  // newest-first read (restoreTrimmedHistory), so scrolling up still reaches the session start
+  // while a session nobody scrolls keeps the bound. History the reader pulled in explicitly is
+  // never trimmed — it was asked for, and a jump to the start depends on it staying resident —
+  // and neither is a window held open while a page is in flight, so the frontier a pending page
+  // was sliced from cannot move under it.
+  const messageRowLimit = 100
+  const historyLoaded = new Set<string>()
+  const historyPaging = new Set<string>()
+  const historyTrimmed = new Set<string>()
+
+  function trimMessages(sessionID: string, messages: SessionMessageInfo[]) {
+    if (historyLoaded.has(sessionID) || historyPaging.has(sessionID)) return
+    const excess = messages.length - messageRowLimit
+    if (excess <= 0) return
+    messages.splice(0, excess)
+    const positions = index(sessionID)
+    positions.clear()
+    messages.forEach((message, position) => positions.set(message.id, position))
+    historyTrimmed.add(sessionID)
+    if (store.session.messageCursor[sessionID] !== undefined) setStore("session", "messageCursor", sessionID, undefined)
+  }
+
+  // Re-derive the history frontier of a trimmed session. Walk newest-first pages until the page
+  // holding the oldest retained row, splice only that page's older segment in front of the
+  // retained window, and adopt the page's next cursor. The segment ends exactly at the retained
+  // frontier, so it is contiguous by construction and no gap can be spliced across. The walk is
+  // bounded: a page without the frontier must contribute retained rows not walked past before,
+  // and cursors must not repeat — a server that cycles either ends the walk, as does a page with
+  // no retained row at all (the frontier is then gone from the server, or was never on it, and
+  // paging ends there). When the retained window moved under the walk, retry once against the
+  // current frontier instead of discarding the marker. With `defer` the segment is returned
+  // unpublished for loadMore(all) to publish together with the pages behind it, once; the
+  // marker then stays until that publication, so an abort discards the segment and the session
+  // stays pageable. Caller holds the window open (historyPaging).
+  async function restoreTrimmedHistory(
+    sessionID: string,
+    options?: { signal?: AbortSignal; beforePublish?: () => void; defer?: boolean },
+  ): Promise<{ cursor: string | undefined; grew: boolean; segment?: SessionMessageInfo[] } | undefined> {
+    const signal = options?.signal
+    for (let attempt = 0; attempt < 2; attempt++) {
+      const frontier = store.session.message[sessionID]?.[0]
+      if (!frontier) {
+        historyTrimmed.delete(sessionID)
+        return undefined
+      }
+      const seen = new Set<string>()
+      const walked = new Set<string>()
+      let cursor: string | undefined
+      do {
+        if (cursor) {
+          if (seen.has(cursor)) break
+          seen.add(cursor)
+        }
+        const response = await api().message.list(
+          cursor ? { sessionID, limit: 200, cursor } : { sessionID, limit: 200, order: "desc" },
+          { signal },
+        )
+        if (signal?.aborted) return undefined
+        const page = response.data.map(stored).toReversed()
+        const at = page.findIndex((message) => message.id === frontier.id)
+        if (at < 0) {
+          const retained = new Set((store.session.message[sessionID] ?? []).map((message) => message.id))
+          const fresh = page.filter((message) => retained.has(message.id) && !walked.has(message.id))
+          if (fresh.length === 0) break
+          fresh.forEach((message) => walked.add(message.id))
+          cursor = response.cursor.next ?? undefined
+          continue
+        }
+        const next = response.cursor.next ?? undefined
+        // A re-read can have replaced the rows while the page was in flight: only splice while the
+        // retained frontier is the one the page was walked to, and no other cursor has taken over.
+        const existing = store.session.message[sessionID] ?? []
+        if (!historyTrimmed.has(sessionID) || existing[0]?.id !== frontier.id) {
+          return { cursor: store.session.messageCursor[sessionID], grew: false }
+        }
+        if (store.session.messageCursor[sessionID] !== undefined) {
+          return { cursor: store.session.messageCursor[sessionID], grew: false }
+        }
+        const ids = new Set(existing.map((message) => message.id))
+        const segment = page.slice(0, at).filter((message) => !ids.has(message.id))
+        if (options?.defer) return { cursor: next, grew: segment.length > 0, segment }
+        const messages = [...segment, ...existing]
+        const grew = messages.length > existing.length
+        if (!grew) {
+          historyTrimmed.delete(sessionID)
+          setStore("session", "messageCursor", sessionID, next)
+          return { cursor: next, grew }
+        }
+        batch(() => {
+          options?.beforePublish?.()
+          historyLoaded.add(sessionID)
+          historyTrimmed.delete(sessionID)
+          messageIndex.set(sessionID, new Map(messages.map((message, position) => [message.id, position])))
+          setStore("session", "message", sessionID, reconcile(messages))
+          setStore("session", "messageCursor", sessionID, next)
+        })
+        return { cursor: next, grew }
+      } while (cursor)
+      const current = store.session.message[sessionID]?.[0]
+      const diverged =
+        historyTrimmed.has(sessionID) &&
+        store.session.messageCursor[sessionID] === undefined &&
+        current !== undefined &&
+        current.id !== frontier.id
+      if (!diverged) break
+    }
+    historyTrimmed.delete(sessionID)
+    return undefined
+  }
+
 
   function evictSession(sessionID: string) {
     if (sessionOutbox.has(sessionID)) return
@@ -1385,6 +1628,7 @@ export function createData(config: CreateDataInput) {
           const key = streamKey(kind, event.data)
           const changes = messageReads.get(event.data.sessionID)?.parts
           if (event.type === "session.text.started" || event.type === "session.reasoning.started") {
+            settleDeltas(event.data.assistantMessageID, kind === "text" ? "text" : "reasoning")
             if (event.data.ordinal < parts.length) return
             if (event.data.ordinal > parts.length) return message.missed(event.data.sessionID)
             streaming.set(key, "live")
@@ -1401,10 +1645,16 @@ export function createData(config: CreateDataInput) {
           if (event.type === "session.text.delta" || event.type === "session.reasoning.delta") {
             if (!part || assistant.time.completed !== undefined || event.data.ordinal !== parts.length - 1) return
             if (streaming.get(key) !== "live" && part.text === "") return
-            part.text += event.data.delta
-            changes?.set(key, "updated")
+            accumulateDelta(
+              event.data.sessionID,
+              event.data.assistantMessageID,
+              kind === "text" ? "text" : "reasoning",
+              event.data.delta,
+              key,
+            )
             return
           }
+          settleDeltas(event.data.assistantMessageID, kind === "text" ? "text" : "reasoning")
           const reloaded = streaming.get(key) === "reloaded"
           streaming.delete(key)
           if (!part) {
@@ -1422,6 +1672,7 @@ export function createData(config: CreateDataInput) {
         })
         return
       case "session.tool.input.started":
+        settleDeltas(event.data.assistantMessageID, "toolInput", event.data.id)
         message.editAssistant(event.data.sessionID, event.data.assistantMessageID, (assistant) => {
           if (assistant.content.some((part) => part.type === "tool" && part.id === event.data.id)) return
           messageReads.get(event.data.sessionID)?.parts.set(`${assistant.id}:tool:${event.data.id}`, "updated")
@@ -1435,13 +1686,17 @@ export function createData(config: CreateDataInput) {
         })
         return
       case "session.tool.input.delta":
-        message.editTool(event, (tool) => {
-          if (tool.state.status !== "streaming") return
-          tool.state.input += event.data.delta
-          return "updated"
-        })
+        accumulateDelta(
+          event.data.sessionID,
+          event.data.assistantMessageID,
+          "toolInput",
+          event.data.delta,
+          "",
+          event.data.id,
+        )
         return
       case "session.tool.input.ended":
+        settleDeltas(event.data.assistantMessageID, "toolInput", event.data.id)
         message.editTool(event, (tool) => {
           if (tool.state.status !== "streaming") return
           tool.state.input = event.data.text
@@ -1454,6 +1709,7 @@ export function createData(config: CreateDataInput) {
         })
         return
       case "session.tool.called":
+        settleDeltas(event.data.assistantMessageID, "toolInput", event.data.id)
         message.editTool(event, (tool) => {
           if (tool.state.status !== "streaming") return
           tool.time.ran = event.created
@@ -1471,6 +1727,7 @@ export function createData(config: CreateDataInput) {
         })
         return
       case "session.tool.success":
+        settleDeltas(event.data.assistantMessageID, "toolInput", event.data.id)
         message.editTool(event, (tool) => {
           if (tool.state.status === "streaming") return message.missed(event.data.sessionID)
           if (tool.state.status !== "running") return
@@ -1487,6 +1744,7 @@ export function createData(config: CreateDataInput) {
         })
         return
       case "session.tool.failed":
+        settleDeltas(event.data.assistantMessageID, "toolInput", event.data.id)
         message.editTool(event, (tool) => {
           if (tool.state.status !== "streaming" && tool.state.status !== "running") return
           tool.state = {
@@ -2322,9 +2580,11 @@ export function createData(config: CreateDataInput) {
       },
       message: {
         list(sessionID: string) {
+          flushDeltasForRead()
           return store.session.message[sessionID] ?? []
         },
         get(sessionID: string, messageID: string) {
+          flushDeltasForRead()
           const messages = store.session.message[sessionID]
           const position = messageIndex.get(sessionID)?.get(messageID)
           return position === undefined ? undefined : messages?.[position]
@@ -2467,6 +2727,10 @@ export function createData(config: CreateDataInput) {
             // inbox.delivered event (and maybe its enqueued echo) while the event stream was down.
             const delivered = [...admitted].filter((id) => ids.has(id))
             batch(() => {
+              // The response replaces the transcript, so nothing accumulated against the old rows
+              // may still land on top of it, and no earlier page survives it.
+              dropSessionDeltas(sessionID)
+              historyLoaded.delete(sessionID)
               delivered.forEach((id) => {
                 outbox.delete(id)
                 removePending(sessionID, id)
@@ -2481,13 +2745,18 @@ export function createData(config: CreateDataInput) {
               })
               messageIndex.set(sessionID, next)
               setStore("session", "message", sessionID, reconcile(messages))
-              // Kept pages keep the cursor to the page before them.
-              if (!kept) setStore("session", "messageCursor", sessionID, pages.at(-1)?.cursor.next ?? undefined)
+              // Kept pages keep the cursor to the page before them. Without kept pages the
+              // re-minted cursor is authoritative again, so a trimmed marker left over from the
+              // replaced rows must not outlive it.
+              if (!kept) {
+                historyTrimmed.delete(sessionID)
+                setStore("session", "messageCursor", sessionID, pages.at(-1)?.cursor.next ?? undefined)
+              }
             })
           })
         },
         more(sessionID: string) {
-          return store.session.messageCursor[sessionID] !== undefined
+          return store.session.messageCursor[sessionID] !== undefined || historyTrimmed.has(sessionID)
         },
         loading(sessionID: string) {
           return store.session.messageLoading[sessionID] ?? false
@@ -2519,13 +2788,37 @@ export function createData(config: CreateDataInput) {
             if ((!options?.all && published) || signal?.aborted) return
           }
           const cursor = store.session.messageCursor[sessionID]
-          if (!cursor || signal?.aborted) return
+          if ((!cursor && !historyTrimmed.has(sessionID)) || signal?.aborted) return
+          historyPaging.add(sessionID)
           setStore("session", "messageLoading", sessionID, true)
           const owns = (): boolean => messageLoads.get(sessionID) === request
           const request = (async () => {
-            const fetched: SessionMessageInfo[] = []
-            let next: string | undefined = cursor
+            // A trimmed session has no cursor to page from: restore its frontier first, then
+            // continue with the page behind it (or stop here when the restore already spliced
+            // a segment in — one publication per call, like one page per call).
+            let paging = store.session.messageCursor[sessionID]
+            let segment: SessionMessageInfo[] = []
+            let deferred = false
+            if (!paging) {
+              const restored = await restoreTrimmedHistory(sessionID, {
+                signal,
+                beforePublish: options?.beforePublish,
+                // An all-the-way jump publishes once: the restored segment rides along
+                // with the pages behind it instead of publishing on its own first.
+                defer: options?.all,
+              })
+              if (!restored || signal?.aborted) return
+              paging = restored.cursor
+              segment = restored.segment ?? []
+              deferred = restored.segment !== undefined
+              if (!paging && segment.length === 0) return restored.grew
+              if (restored.grew && !options?.all) return true
+            }
+            const fetched: SessionMessageInfo[] = [...segment].reverse()
+            const seen = new Set(paging ? [paging] : [])
+            let next: string | undefined = paging
             do {
+              if (!next) break
               const response = await api().message.list(
                 {
                   sessionID,
@@ -2534,19 +2827,38 @@ export function createData(config: CreateDataInput) {
                 },
                 { signal },
               )
-              if (signal?.aborted || !owns()) return
+              if (signal?.aborted) return
               fetched.push(...response.data.map(stored))
               next = response.cursor.next ?? undefined
               if (!options?.all) break
+              if (next) {
+                // A cycling cursor ends the walk with what was fetched contiguously.
+                if (seen.has(next)) {
+                  next = undefined
+                  break
+                }
+                seen.add(next)
+              }
             } while (next)
-            // A newer read replaced the transcript this page continues, so the page no longer adjoins it.
-            if (store.session.messageCursor[sessionID] !== cursor) return
+            // A re-read while the page was in flight replaced the rows and re-minted the frontier
+            // it was sliced from, so the page starts below rows the store no longer holds. Splicing
+            // it in would leave those rows as a gap, and the re-minted cursor would carry the gap
+            // forward. A trim cannot be the cause: the window is held open while paging.
+            if (store.session.messageCursor[sessionID] !== (deferred ? undefined : paging)) return
+            // A load this read superseded (a replacement load owns the key now) must not publish.
+            // A load whose key an evict cleared is still ours: the cursor guard above already
+            // decides whether its page still adjoins the rows, and the replacement read mints the
+            // cursor this page continues from.
+            if (messageLoads.get(sessionID) !== undefined && !owns()) return
             // A jump through history publishes once, not once per page of offscreen messages.
             const existing = store.session.message[sessionID] ?? []
             const ids = new Set(existing.map((item) => item.id))
             const messages = [...fetched.reverse().filter((item) => !ids.has(item.id)), ...existing]
             batch(() => {
               options?.beforePublish?.()
+              if (messages.length > existing.length) historyLoaded.add(sessionID)
+              // The published cursor is authoritative now, marker or not.
+              historyTrimmed.delete(sessionID)
               messageIndex.set(sessionID, new Map(messages.map((item, position) => [item.id, position])))
               setStore("session", "message", sessionID, reconcile(messages))
               setStore("session", "messageCursor", sessionID, next)
@@ -2557,6 +2869,7 @@ export function createData(config: CreateDataInput) {
               if (!signal?.aborted) throw error
             })
             .finally(() => {
+              historyPaging.delete(sessionID)
               if (owns()) setStore("session", "messageLoading", sessionID, false)
             })
           track(messageLoads, sessionID, request)

@@ -30,7 +30,8 @@ function fixture() {
   }))
   return {
     ...setup,
-    // Mirrors connection.publish(): one dispatch batch, then the deferred flush.
+    // Mirrors connection.publish(): one dispatch batch. Reads flush pending deltas, so the
+    // flush is queued behind the batch on a microtask; reads flush earlier still.
     publish(...events: OpenCodeEvent[]) {
       batch(() =>
         events.forEach((details) => listeners.forEach((listener) => listener({ name: details.type, details }))),
@@ -148,7 +149,7 @@ function toolInput(setup: ReturnType<typeof fixture>) {
   return part.state.status === "streaming" ? part.state.input : undefined
 }
 
-// The flush is deferred to a microtask, so a delta batch is applied once the dispatch batch returns.
+// The microtask flush lands behind the dispatch batch; reads flush earlier, so a test settles first.
 const settled = () => new Promise<void>((resolve) => queueMicrotask(() => resolve())).then(() => Promise.resolve())
 
 function seedText(setup: ReturnType<typeof fixture>) {
@@ -162,8 +163,8 @@ test("holds streamed text deltas until the dispatch batch flushes", async () => 
     seedText(setup)
     setup.publish(textDelta("a"), textDelta("b"), textDelta("c"))
 
-    // Deltas accumulate instead of writing the store once per event.
-    expect(text(setup)).toBe("")
+    // Deltas accumulate per field and apply as one write when the batch flushes behind it.
+    expect(text(setup)).toBe("abc")
     await settled()
     expect(text(setup)).toBe("abc")
   } finally {
@@ -219,7 +220,7 @@ test("coalesces reasoning deltas and lets the full value win", async () => {
     setup.publish(stepStarted())
     setup.publish(reasoningStarted())
     setup.publish(reasoningDelta("th"), reasoningDelta("ink"))
-    expect(reasoning(setup)).toBe("")
+    expect(reasoning(setup)).toBe("think")
     await settled()
     expect(reasoning(setup)).toBe("think")
 
@@ -237,7 +238,7 @@ test("coalesces tool input deltas and lets the full value win", async () => {
     setup.publish(stepStarted())
     setup.publish(toolInputStarted())
     setup.publish(toolInputDelta('{"pa'), toolInputDelta('th"'))
-    expect(toolInput(setup)).toBe("")
+    expect(toolInput(setup)).toBe('{"path"')
     await settled()
     expect(toolInput(setup)).toBe('{"path"')
 
