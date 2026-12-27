@@ -1372,6 +1372,7 @@ fn builtins(external: Vec<Builtin>) -> Vec<Builtin> {
         super::sidebar_limit::plugin().into(),
         super::sidebar_mcp::plugin().into(),
         super::sidebar_todo::plugin().into(),
+        super::sidebar_notes::plugin().into(),
         super::sidebar_footer::plugin().into(),
         crate::plugins::notifications::plugin().into(),
         super::manager::plugin().into(),

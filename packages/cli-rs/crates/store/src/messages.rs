@@ -1255,6 +1255,7 @@ impl State {
                 state: SessionMessageAssistantToolState::Streaming(SessionMessageToolStateStreaming {
                     status: tag::Streaming,
                     input: String::new(),
+                    received: None,
                 }),
             }));
             true
