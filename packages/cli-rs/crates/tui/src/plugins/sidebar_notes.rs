@@ -379,8 +379,7 @@ impl State {
         let mut matched: Vec<(String, NoteAnswer)> = Vec::new();
         host.messages(session, &mut |messages| {
             let notes = notes_of(host, session);
-            matched =
-                pending_answers(&notes, messages).into_iter().map(|(id, answer)| (id, answer)).collect::<Vec<_>>();
+            matched = pending_answers(&notes, messages);
         });
         self.captured_at.borrow_mut().insert(session.to_owned(), signature);
         if matched.is_empty() {
@@ -663,11 +662,11 @@ fn view(read: &dyn abi::Read, session: &str) -> Node {
     let fixed = Layout::default().shrink(false);
     let header = Node::row(vec![
         Node::text([Span::new(if open { "▼" } else { "▶" }).fg("text.base")])
-            .layout(fixed.clone())
+            .layout(fixed)
             .on_click(Click::command(FOLD).on_down()),
         Node::text(header_title).layout(Layout::default().grow().shrink(true).min_width(0)),
         Node::text([Span::new("◷").fg("text.base").bold()])
-            .layout(fixed.clone())
+            .layout(fixed)
             .on_click(Click::command(HISTORY).input(session)),
         Node::text([Span::new("+").fg("text.base").bold()]).layout(fixed).on_click(Click::command(ADD).input(session)),
     ])
@@ -765,10 +764,10 @@ fn capped(text: &str, message_id: &str, time: i64) -> NoteAnswer {
 /// The answer is the first completed assistant message after the note's own user message that
 /// carries text and no tool call: an intermediate step is not the answer, and a turn that
 /// errored produced none. Another user message ends the search.
-fn answer_after<'a>(
-    messages: &'a [SessionMessageInfo],
+fn answer_after(
+    messages: &[SessionMessageInfo],
     start: usize,
-) -> Option<&'a opencode_api::generated::SessionMessageAssistant> {
+) -> Option<&opencode_api::generated::SessionMessageAssistant> {
     for message in &messages[start.min(messages.len())..] {
         match message {
             SessionMessageInfo::User(_) => return None,
@@ -877,7 +876,7 @@ mod tests {
         let old = note("a", "old", false, 1, NoteState::Open);
         let new = note("b", "new", false, 3, NoteState::Open);
         let done = note("c", "done", true, 9, NoteState::Open);
-        let mut list = vec![old.clone(), new.clone(), done.clone()];
+        let mut list = [old.clone(), new.clone(), done.clone()];
         list.sort_by(|a, b| a.done.cmp(&b.done).then_with(|| b.created.cmp(&a.created)));
         assert_eq!(list.iter().map(|note| note.id.as_str()).collect::<Vec<_>>(), ["b", "a", "c"]);
 

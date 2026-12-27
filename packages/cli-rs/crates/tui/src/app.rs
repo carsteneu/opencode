@@ -940,7 +940,7 @@ fn install_keys(tui: &Rc<Tui>) {
         .palette()
         .slash(slash("exit", &["quit", "q"])),
         command("app.exit", |tui| {
-            if guarded_exit(&tui) {
+            if guarded_exit(tui) {
                 crate::features::title::clear(tui);
                 crate::features::attention::program_status::clear(tui);
                 crate::features::program_resume::clear(tui);

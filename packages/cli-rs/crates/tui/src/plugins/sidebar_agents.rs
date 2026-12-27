@@ -217,10 +217,10 @@ fn current_tool_detail(child_messages: Option<&[SessionMessageInfo]>) -> Option<
 
 /// `withTimestampedFallback`: the session's title, or a generated `New session - <time>`.
 fn display_title(info: &SessionInfo) -> String {
-    if let Some(title) = &info.title {
-        if !title.is_empty() {
-            return title.clone();
-        }
+    if let Some(title) = &info.title
+        && !title.is_empty()
+    {
+        return title.clone();
     }
     let kind = if info.parent_id.is_some() { "Child" } else { "New" };
     format!("{kind} session - {}", opencode_util::time::iso(info.time.created as i64).unwrap_or_default())
@@ -300,9 +300,7 @@ fn derive_rows(read: &dyn abi::Read, parent: &str) -> Vec<AgentRow> {
             (AgentState::Waiting, Some(retry.clone()))
         } else if part_done {
             (AgentState::Done, None)
-        } else if task.as_ref().is_some_and(|task| task.status == TaskStatus::Running) {
-            (AgentState::Running, None)
-        } else if active {
+        } else if task.as_ref().is_some_and(|task| task.status == TaskStatus::Running) || active {
             (AgentState::Running, None)
         } else {
             (AgentState::Done, None)

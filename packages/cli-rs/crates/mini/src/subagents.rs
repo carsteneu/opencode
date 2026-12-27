@@ -880,6 +880,7 @@ impl Tracker {
                     let state = ToolPartState::Streaming(SessionMessageToolStateStreaming {
                         status: tag::Streaming,
                         input: String::new(),
+                        received: None,
                     });
                     let part = tool_part(&data.id, data.name.clone(), state, time(started.created, None, None));
                     child.tool(part, message, directory);

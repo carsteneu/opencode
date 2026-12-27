@@ -56,12 +56,8 @@ pub fn measure_diff(diff: &str) -> DiffMeasure {
             deletions += 1;
             old_lines -= 1;
         } else if line.starts_with(' ') {
-            if old_lines > 0 {
-                old_lines -= 1;
-            }
-            if new_lines > 0 {
-                new_lines -= 1;
-            }
+            old_lines = old_lines.saturating_sub(1);
+            new_lines = new_lines.saturating_sub(1);
         }
     }
     let changed_lines = additions + deletions;
@@ -104,7 +100,7 @@ fn preview_of(diff: &str, total_lines: usize) -> String {
         return diff.to_owned();
     }
     let content = MAX_PREVIEW_CHARS.saturating_sub(OMISSION.chars().count() + 2);
-    let head_chars = (content + 1) / 2;
+    let head_chars = content.div_ceil(2);
     let tail_chars = content - head_chars;
     let head = head_slice(diff, head_chars);
     let tail = tail_slice(diff, tail_chars);

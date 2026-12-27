@@ -334,8 +334,8 @@ fn compact_hunk(header_line: &str, header: (usize, usize, usize, usize), body: &
     for change in &changes {
         let lo = (*change as i64 - context).max(0) as usize;
         let hi = ((*change as i64 + context).min(body.len() as i64 - 1).max(0)) as usize;
-        for spot in lo..=hi {
-            kept[spot] = true;
+        for spot in &mut kept[lo..=hi] {
+            *spot = true;
         }
     }
     if context < 0 || changes.is_empty() || kept.iter().all(|kept| *kept) {
