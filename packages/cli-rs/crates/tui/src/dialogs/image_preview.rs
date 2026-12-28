@@ -1,13 +1,17 @@
 //! Full-size image preview with navigation between attachments.
 
 use opencode_api::generated::{ExperimentalMediaGetInput, MediaHash};
-use opencode_tui_ui::dialog::{DialogCx, FooterAction, FooterProps, layout};
+use opencode_tui_ui::dialog::{DialogCx, DialogOptions, DialogSize, FooterAction, FooterProps, layout};
+use opencode_tui_ui::prompt::{Prompt, PromptProps, prompt};
 use opencode_tui_ui::prompt_input::attach::data_uri;
 use opentui::native::ImageFit;
 use opentui::widget::ImageView;
 
 use crate::prelude::*;
-use crate::routes::session::messages::images::media_hash;
+use crate::routes::session::messages::images::{
+    decode_session_image, default_save_directory, media_hash, resolve_image_to_data_uri,
+    resolve_session_image_directory, save_session_image_bytes, session_image_filename,
+};
 
 pub fn show(tui: &Tui, images: Vec<(String, Option<String>)>, initial: usize) {
     show_closing(tui, images, initial, None, None);
@@ -41,10 +45,21 @@ pub fn show_closing(
             let step = |direction: isize| {
                 bind!(viewer, |viewer, _: Option<&str>, _: Option<&KeyEvent>| viewer.step(direction))
             };
-            cx.layer(KeymapLayer::new(vec![
-                TuiCommand::inline("left", step(-1)).title("Previous image").group("Dialog"),
-                TuiCommand::inline("right", step(1)).title("Next image").group("Dialog"),
-            ]));
+            cx.layer(
+                KeymapLayer::new(vec![
+                    TuiCommand::inline("left", step(-1)).title("Previous image").group("Dialog"),
+                    TuiCommand::inline("right", step(1)).title("Next image").group("Dialog"),
+                    TuiCommand::new(
+                        "dialog.image.save",
+                        bind!(viewer, |viewer, _: Option<&str>, _: Option<&KeyEvent>| viewer.save()),
+                    )
+                    .bind(opencode_tui_ui::keymap::Bind::Key("s".into()))
+                    .title("Save image")
+                    .group("Dialog"),
+                ])
+                .priority(1)
+                .bindings(["dialog.image.save"]),
+            );
             viewer.draw();
             let root = viewer.root.clone();
             // The dialog owns the viewer; its handlers hold weak references.
@@ -111,12 +126,13 @@ impl Viewer {
             .fg(if failed { theme.text.feedback.error.base } else { theme.text.muted })
             .wrap(WrapMode::None)
             .truncate(true);
-        let mut primary = Vec::new();
+        let mut primary = vec![FooterAction::new("save").key("s").on_trigger(bind!(self, |viewer| viewer.save()))];
         if self.images.len() > 1 {
             let action = |title: &str, key: &str, direction: isize| {
                 FooterAction::new(title).key(key).on_trigger(bind!(self, |viewer| viewer.step(direction)))
             };
-            primary = vec![action("previous", "←", -1), action("next", "→", 1)];
+            primary.push(action("previous", "←", -1));
+            primary.push(action("next", "→", 1));
         }
         let head = header(
             &cx,
@@ -149,6 +165,120 @@ impl Viewer {
             }),
         );
         Load::Pending
+    }
+
+    /// Opens the directory prompt for the current image (`DialogImageSave`).
+    fn save(self: &Rc<Self>) {
+        let Some(tui) = self.tui.upgrade() else { return };
+        let (uri, label) = self.images[self.index.get()].clone();
+        let home = opencode_local::paths::home();
+        let cwd = opencode_local::paths::current_dir()
+            .map(|path| path.to_string_lossy().into_owned())
+            .unwrap_or_else(|_| opencode_local::paths::home());
+        let default_dir = default_save_directory(&home);
+        let weak = Rc::downgrade(self);
+        let prompt_slot: Rc<RefCell<Option<Prompt>>> = Rc::default();
+        let slot = prompt_slot.clone();
+        let tui2 = tui.clone();
+        tui.dialogs.replace(
+            move |cx| {
+                let (weak2, uri2, label2, home2, cwd2, default2) =
+                    (weak.clone(), uri.clone(), label.clone(), home.clone(), cwd.clone(), default_dir.clone());
+                let slot2 = slot.clone();
+                let tui3_weak = Rc::downgrade(&tui2);
+                let (view, handle) = prompt(
+                    cx,
+                    PromptProps {
+                        title: "Save image".into(),
+                        size: DialogSize::Large,
+                        value: Some(default2.clone()),
+                        busy_text: Some("Saving image...".into()),
+                        description: Some({
+                            let (home2, cwd2, default2) = (home2.clone(), cwd2.clone(), default2.clone());
+                            Rc::new(move |cx| {
+                                let default_shown = opencode_tui_ui::path::abbreviate_home(&default2, &home2);
+                                let cwd_shown = opencode_tui_ui::path::abbreviate_home(&cwd2, &home2);
+                                Text::new(
+                                    &cx.app,
+                                    format!(
+                                        "Directory. {default_shown} by default; relative paths resolve against {cwd_shown}. The filename is generated automatically."
+                                    ),
+                                )
+                                .fg(cx.theme.text.muted)
+                                .as_any()
+                            })
+                        }),
+                        on_confirm: Some({
+                            let (slot2, home2, cwd2, uri2, label2, weak2, tui3_weak) =
+                                (slot2.clone(), home2.clone(), cwd2.clone(), uri2.clone(), label2.clone(), weak2.clone(), tui3_weak.clone());
+                            Rc::new(move |value: &str| {
+                            let Some(directory) = resolve_session_image_directory(value, &home2, &cwd2) else {
+                                if let Some(tui) = tui3_weak.upgrade() {
+                                    tui.toasts.error("Image save directory is required");
+                                }
+                                return;
+                            };
+                            let Some(prompt) = slot2.borrow().clone() else { return };
+                            prompt.set_busy(true);
+                            let Some(tui) = tui3_weak.upgrade() else { return };
+                            let client = tui.data.client().clone();
+                            let uri3 = uri2.clone();
+                            let label3 = label2.clone();
+                            let weak3 = weak2.clone();
+                            let slot3 = slot2.clone();
+                            tui.app.spawn(
+                                async move {
+                                    let resolved = resolve_image_to_data_uri(&uri3, &client).await;
+                                    let source = resolved.as_deref().unwrap_or(&uri3);
+                                    let data = decode_session_image(source);
+                                    let filename = data
+                                        .as_deref()
+                                        .and_then(|bytes| session_image_filename(source, label3.as_deref(), bytes));
+                                    match (data, filename) {
+                                        (Some(bytes), Some(filename)) => {
+                                            save_session_image_bytes(&directory, &filename, &bytes)
+                                                .map_err(|error| error.to_string())
+                                        }
+                                        _ => Err("Image preview is not a base64 data URL".to_owned()),
+                                    }
+                                },
+                                bind!(weak3, |viewer, _, result| {
+                                    let Some(tui) = viewer.tui.upgrade() else { return };
+                                    match result {
+                                        Ok(target) => {
+                                            let home = opencode_local::paths::home();
+                                            let shown =
+                                                opencode_tui_ui::path::abbreviate_home(&target, &home);
+                                            let base = std::path::Path::new(&target)
+                                                .file_name()
+                                                .map(|name| name.to_string_lossy().into_owned())
+                                                .unwrap_or(target.clone());
+                                            tui.toasts.show(
+                                                ToastOptions::new(Variant::Success, format!("Saved {base} to {shown}")),
+                                            );
+                                            tui.dialogs.clear();
+                                        }
+                                        Err(error) => {
+                                            if let Some(prompt) = slot3.borrow().clone() {
+                                                prompt.set_busy(false);
+                                            }
+                                            tui.toasts.error(error);
+                                        }
+                                    }
+                                }),
+                            );
+                            })
+                        }),
+                        ..PromptProps::default()
+                    },
+                );
+                *slot2.borrow_mut() = Some(handle);
+                view
+            },
+            None,
+            DialogOptions::new(DialogSize::Large).key("prompt-image-save".to_owned()),
+        );
+        let _ = prompt_slot;
     }
 }
 

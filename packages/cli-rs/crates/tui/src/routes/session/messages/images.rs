@@ -915,6 +915,235 @@ fn os_socketaddr(address: std::net::SocketAddr) -> std::net::SocketAddr {
     address
 }
 
+/// The preview for one source as a `data:` URL, without holding it
+/// (`resolveImageToDataUri`): inline stays, stored media and local files are
+/// sniffed, HTTPS goes through the guarded fetch. `None` means no preview.
+pub async fn resolve_image_to_data_uri(source: &str, client: &opencode_api::client::Client) -> Option<String> {
+    if is_session_data_image_uri(source) {
+        return Some(source.to_owned());
+    }
+    if let Some(hash) = media_hash(source) {
+        let input = ExperimentalMediaGetInput { hash: MediaHash(hash.to_owned()) };
+        let bytes = client.experimental_media_get(&input).await.ok()?.to_vec();
+        let mime = sniff_image_mime(&bytes)?;
+        return Some(format!("data:{mime};base64,{}", encode_bytes(&bytes)));
+    }
+    if valid_session_image_uri(source).is_some() {
+        let url = opencode_api::js::parse_url(source).ok()?;
+        let loaded = load_remote_image(&url).await?;
+        return Some(format!("data:{};base64,{}", loaded.mime, encode_bytes(&loaded.bytes)));
+    }
+    local_image_data_uri(source)
+}
+
+/// Decoding a preview `data:` URL (`decodeSessionImage`): base64 payload only,
+/// whitespace stripped, empty payloads refused. Any non-`image/*` MIME still
+/// decodes — the filename sniffs the bytes for the diff viewer's
+/// `application/octet-stream` URLs.
+pub fn decode_session_image(uri: &str) -> Option<Vec<u8>> {
+    let (head, payload) = uri.split_once(',')?;
+    let mime = head.strip_prefix("data:")?;
+    let (mime, params) = mime.split_once(';')?;
+    if !params.eq_ignore_ascii_case("base64") || mime.is_empty() || mime.contains([';', ',']) {
+        return None;
+    }
+    let cleaned: String = payload.chars().filter(|c| !c.is_whitespace()).collect();
+    if cleaned.is_empty() {
+        return None;
+    }
+    use base64::Engine;
+    base64::engine::general_purpose::STANDARD.decode(cleaned).ok().filter(|bytes| !bytes.is_empty())
+}
+
+/// The data URL's declared MIME extension (`MIME_EXTENSION` + subtype hint),
+/// falling back to the sniffed bytes, then `png` (`sessionImageFilename`).
+fn session_image_extension(mime: &str, data: &[u8]) -> String {
+    let known = match mime {
+        "image/png" => Some("png"),
+        "image/jpeg" | "image/jpg" => Some("jpg"),
+        "image/webp" => Some("webp"),
+        "image/gif" => Some("gif"),
+        "image/ico" | "image/x-icon" | "image/vnd.microsoft.icon" => Some("ico"),
+        "image/svg+xml" => Some("svg"),
+        "image/avif" => Some("avif"),
+        "image/bmp" => Some("bmp"),
+        "image/tiff" => Some("tiff"),
+        _ => None,
+    };
+    if let Some(ext) = known {
+        return ext.to_owned();
+    }
+    if let Some(rest) = mime.strip_prefix("image/")
+        && (1 <= rest.chars().count() && rest.chars().count() <= 30)
+        && rest.chars().next().is_some_and(|c| c.is_ascii_alphanumeric())
+        && rest.chars().all(|c| c.is_ascii_alphanumeric() || matches!(c, '.' | '+' | '-'))
+    {
+        let candidate = rest.split('+').next().unwrap_or_default();
+        let candidate = candidate.rsplit(['.', '-']).next().unwrap_or_default();
+        if (1..=5).contains(&candidate.len()) && candidate.chars().all(|c| c.is_ascii_alphanumeric()) {
+            return candidate.to_ascii_lowercase();
+        }
+    }
+    sniff_image_extension(data).unwrap_or("png").to_owned()
+}
+
+fn sniff_image_extension(data: &[u8]) -> Option<&'static str> {
+    if data.len() >= PNG_MAGIC.len() && data[..PNG_MAGIC.len()] == PNG_MAGIC {
+        return Some("png");
+    }
+    if data.len() >= 3 && data[0] == 0xff && data[1] == 0xd8 && data[2] == 0xff {
+        return Some("jpg");
+    }
+    if data.len() >= 4 && data[..4] == *b"GIF8" {
+        return Some("gif");
+    }
+    if data.len() >= 4 && data[..4] == [0x00, 0x00, 0x01, 0x00] {
+        return Some("ico");
+    }
+    if data.len() >= 12 && &data[..4] == b"RIFF" && &data[8..12] == b"WEBP" {
+        return Some("webp");
+    }
+    None
+}
+
+/// Whether `filename` is a Windows reserved device name (`WINDOWS_RESERVED`).
+fn windows_reserved(filename: &str) -> bool {
+    let stem = filename.split('.').next().unwrap_or(filename);
+    let stem = stem.to_ascii_lowercase();
+    matches!(stem.as_str(), "aux" | "con" | "nul" | "prn")
+        || (stem.len() == 4
+            && ((stem.starts_with("com") || stem.starts_with("lpt"))
+                && stem.as_bytes()[3].is_ascii_digit()
+                && stem.as_bytes()[3] != b'0'))
+}
+
+/// Filename with the extension the bytes actually are (`sessionImageFilename`):
+/// declared MIME first, then the sniffed bytes; the stem is scrubbed of
+/// separators/controls/bidi, capped at 60, and reserved device names prefixed.
+pub fn session_image_filename(uri: &str, label: Option<&str>, data: &[u8]) -> Option<String> {
+    let (head, _) = uri.split_once(',')?;
+    let mime = head.strip_prefix("data:")?.split(';').next()?.trim().to_ascii_lowercase();
+    if mime.is_empty() {
+        return None;
+    }
+    let extension = session_image_extension(&mime, data);
+    let mut stem: String = label
+        .unwrap_or_default()
+        .chars()
+        .map(|c| {
+            let code = c as u32;
+            if matches!(c, '<' | '>' | ':' | '"' | '/' | '\\' | '|' | '?' | '*')
+                || code <= 0x1f
+                || (0x7f..=0x9f).contains(&code)
+                || matches!(code, 0x200e | 0x200f | 0x202a..=0x202e | 0x2066..=0x2069)
+            {
+                '-'
+            } else {
+                c
+            }
+        })
+        .collect();
+    stem = stem.split_whitespace().collect::<Vec<_>>().join(" ");
+    stem = stem.chars().take(60).collect();
+    stem = stem.trim_matches(|c: char| matches!(c, '.' | ' ' | '-')).to_owned();
+    if stem.is_empty() {
+        stem = "opencode-image".to_owned();
+    }
+    // Strip a trailing image extension the label itself carried (the TS regex
+    // removes `\.(png|jpe?g|webp|gif|ico|avif|bmp|tiff)$` before scrubbing; the
+    // scrub above already removed separators, so check the cleaned stem).
+    for ext in ["png", "jpg", "jpeg", "webp", "gif", "ico", "avif", "bmp", "tiff"] {
+        let suffix = format!(".{ext}");
+        if stem.len() > suffix.len() && stem.to_ascii_lowercase().ends_with(&suffix) {
+            stem.truncate(stem.len() - suffix.len());
+            stem = stem.trim_matches(|c: char| matches!(c, '.' | ' ' | '-')).to_owned();
+            break;
+        }
+    }
+    if stem.is_empty() {
+        stem = "opencode-image".to_owned();
+    }
+    if windows_reserved(&stem) {
+        stem = format!("_{stem}");
+    }
+    Some(format!("{stem}.{extension}"))
+}
+
+/// What the user typed in the save prompt (`resolveSessionImageDirectory`):
+/// `~` and `~/…` against home, absolute as-is, relative against cwd; an
+/// emptied field is `None`, never "save into the process cwd".
+pub fn resolve_session_image_directory(input: &str, home: &str, cwd: &str) -> Option<String> {
+    let value = input.trim();
+    if value.is_empty() {
+        return None;
+    }
+    if value == "~" {
+        return Some(home.to_owned());
+    }
+    if let Some(rest) = value.strip_prefix("~/") {
+        return Some(opencode_util::path::Flavor::of(home).resolve(&[home, rest]));
+    }
+    let flavor = opencode_util::path::Flavor::of(cwd);
+    if flavor.is_absolute(value) { Some(value.to_owned()) } else { Some(flavor.resolve(&[cwd, value])) }
+}
+
+/// Publishing attempts before a save gives up with too many copies.
+pub const MAX_PUBLISH_ATTEMPTS: usize = 100;
+
+/// The directory a save prompt defaults to: `~/Downloads`, never the working tree.
+pub fn default_save_directory(home: &str) -> String {
+    if home.is_empty() {
+        return "Downloads".to_owned();
+    }
+    opencode_util::path::Flavor::of(home).join(&[home, "Downloads"])
+}
+
+/// Writes `bytes` into `directory` (created 0o700), never overwriting (`wx`,
+/// 0o600), with `-2`, `-3`, … suffixes on collision (`publishUnique`).
+/// Returns the path actually used.
+pub fn save_session_image_bytes(directory: &str, filename: &str, bytes: &[u8]) -> std::io::Result<String> {
+    if directory.trim().is_empty() {
+        return Err(std::io::Error::new(std::io::ErrorKind::InvalidInput, "Image save directory is required"));
+    }
+    if directory.contains('\0') {
+        return Err(std::io::Error::new(std::io::ErrorKind::InvalidInput, "Image save directory is invalid"));
+    }
+    let dir = std::path::Path::new(directory);
+    std::fs::create_dir_all(dir)?;
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        let _ = std::fs::set_permissions(dir, std::fs::Permissions::from_mode(0o700));
+    }
+    let (stem, extension) = match filename.rsplit_once('.') {
+        Some((stem, ext)) if !stem.is_empty() && !ext.is_empty() => (stem.to_owned(), format!(".{ext}")),
+        _ => (filename.to_owned(), String::new()),
+    };
+    for attempt in 1..=MAX_PUBLISH_ATTEMPTS {
+        let name = if attempt == 1 { filename.to_owned() } else { format!("{stem}-{attempt}{extension}") };
+        let target = dir.join(&name);
+        match write_exclusive(&target, bytes) {
+            Ok(()) => return Ok(target.to_string_lossy().into_owned()),
+            Err(error) if error.kind() == std::io::ErrorKind::AlreadyExists => continue,
+            Err(error) => return Err(error),
+        }
+    }
+    Err(std::io::Error::other(format!("Image save directory {directory} holds too many copies")))
+}
+
+#[cfg(unix)]
+fn write_exclusive(target: &std::path::Path, bytes: &[u8]) -> std::io::Result<()> {
+    use std::io::Write;
+    use std::os::unix::fs::OpenOptionsExt;
+    std::fs::OpenOptions::new().write(true).create_new(true).mode(0o600).open(target)?.write_all(bytes)
+}
+
+#[cfg(not(unix))]
+fn write_exclusive(target: &std::path::Path, bytes: &[u8]) -> std::io::Result<()> {
+    use std::io::Write;
+    std::fs::OpenOptions::new().write(true).create_new(true).open(target)?.write_all(bytes)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1051,5 +1280,53 @@ mod tests {
         assert_eq!(public_image_address(&mixed), None);
         let publics = [std::net::SocketAddr::from(([1, 1, 1, 1], 443))];
         assert_eq!(public_image_address(&publics).map(|addr| addr.ip()), Some(std::net::IpAddr::from([1, 1, 1, 1])));
+    }
+
+    #[test]
+    fn save_filenames_sanitize_and_sniff_the_extension() {
+        let png = b"\x89PNG\r\n\x1a\nrest";
+        let uri = "data:application/octet-stream;base64,iVBORw0KGgo=";
+        assert_eq!(decode_session_image(uri).unwrap().len(), 8);
+        assert_eq!(decode_session_image("data:image/png;base64,"), None);
+        assert_eq!(decode_session_image("https://example.com/a.png"), None);
+        assert_eq!(session_image_filename(uri, Some("my chart.png"), png).as_deref(), Some("my chart.png"));
+        assert_eq!(
+            session_image_filename("data:image/jpeg;base64,/9j/", None, png).as_deref(),
+            Some("opencode-image.jpg")
+        );
+        assert_eq!(
+            session_image_filename("data:image/png;base64,AAAA", Some("../evil/con"), png).as_deref(),
+            Some("evil-con.png")
+        );
+        assert_eq!(session_image_filename("data:image/png;base64,AAAA", Some("con"), png).as_deref(), Some("_con.png"));
+        assert_eq!(
+            session_image_filename("data:application/octet-stream;base64,iVBORw0KGgo=", None, png).as_deref(),
+            Some("opencode-image.png")
+        );
+    }
+
+    #[test]
+    fn save_directories_resolve_like_the_reference() {
+        assert_eq!(resolve_session_image_directory("", "/home/u", "/work"), None);
+        assert_eq!(resolve_session_image_directory("  ", "/home/u", "/work"), None);
+        assert_eq!(resolve_session_image_directory("~", "/home/u", "/work").as_deref(), Some("/home/u"));
+        assert_eq!(resolve_session_image_directory("~/pics", "/home/u", "/work").as_deref(), Some("/home/u/pics"));
+        assert_eq!(resolve_session_image_directory("/abs/dir", "/home/u", "/work").as_deref(), Some("/abs/dir"));
+        assert_eq!(resolve_session_image_directory("rel/dir", "/home/u", "/work").as_deref(), Some("/work/rel/dir"));
+        assert_eq!(default_save_directory("/home/u"), "/home/u/Downloads");
+    }
+
+    #[test]
+    fn save_publishes_uniquely_without_overwriting() {
+        let dir = std::env::temp_dir().join("opencode-image-save-test");
+        let _ = std::fs::remove_dir_all(&dir);
+        let target = dir.join("sub");
+        let first = save_session_image_bytes(target.to_str().unwrap(), "a.png", b"one").unwrap();
+        let second = save_session_image_bytes(target.to_str().unwrap(), "a.png", b"two").unwrap();
+        assert_ne!(first, second);
+        assert_eq!(std::fs::read(&first).unwrap(), b"one");
+        assert_eq!(std::fs::read(&second).unwrap(), b"two");
+        assert!(save_session_image_bytes("", "a.png", b"x").is_err());
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }
