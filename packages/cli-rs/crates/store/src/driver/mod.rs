@@ -486,12 +486,15 @@ impl Data {
         for mut payload in batch.drain(..) {
             if let Kind::Hot(_, _) = payload.0 {
                 // Delivery only: decode an owned copy for the listeners; the borrowed
-                // application above already changed the state, so this must not tell
-                // the consumer again (a background delta would repaint per batch).
+                // application above already changed the state. A kept delta still tells
+                // the consumer, as the Event path does (`listen_deltas` contract): a
+                // delta for a session whose messages are not loaded changes nothing in
+                // the log, but its listener must be woken within the frame. The tell
+                // itself repaints nothing — an empty take_changes syncs no view.
                 if let Some(event) = payload.event().cloned()
                     && Delta::of(&event).is_some()
                 {
-                    self.inner.deltas.keep(event);
+                    told |= self.inner.deltas.keep(event);
                 }
                 continue;
             }

@@ -1182,3 +1182,29 @@ async fn deltas_are_kept_while_listened_and_bounded() {
     let fourth = data.listen_deltas();
     assert!(fourth.take(<[_]>::is_empty), "kept with no listener");
 }
+
+/// A borrowed (Hot) delta for a session whose messages are not loaded changes
+/// nothing in the change log, but a kept one must still wake the consumer
+/// within the batch — the `listen_deltas` contract the Event path already
+/// honors. The payload is read as the connection reads it (JSON, wanted off),
+/// so it stays `Hot` and applies borrowed.
+#[tokio::test(flavor = "local")]
+async fn a_kept_hot_delta_wakes_the_consumer_without_changing_anything() {
+    let data = data(handler(|_req: Req| async { ok(json!({ "data": [] })) }), Options::default());
+    let body = json!({ "sessionID": "ses_none", "assistantMessageID": "msg_a", "ordinal": 0, "delta": "x" });
+    let raw = durable("session.text.delta", "evt_hot", 1, body).to_string();
+    // Read as the connection reads deltas nobody wants yet: borrowed JSON (Hot).
+    // A listener registering afterwards must still be woken for it.
+    let payload = Payload::read(raw, &opencode_store::Wanted::default()).unwrap();
+    let listening = data.listen_deltas();
+    let woken = std::rc::Rc::new(std::cell::Cell::new(0usize));
+    let wake = woken.clone();
+    data.on_change(move || wake.set(wake.get() + 1));
+    let revision = data.revision();
+    data.apply_payloads(&mut vec![payload]);
+    assert_eq!(woken.get(), 1, "a kept Hot delta tells the consumer");
+    assert_eq!(data.revision(), revision, "an unloaded session's delta changes nothing in the log");
+    listening.take(|events| {
+        assert_eq!(events.len(), 1, "the listener takes the kept delta");
+    });
+}
