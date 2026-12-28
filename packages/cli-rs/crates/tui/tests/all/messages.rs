@@ -839,6 +839,29 @@ fn image_previews_show_three_and_count_the_rest() {
     assert!(screen.contains("file  a.png"), "{screen}");
 }
 
+#[test]
+fn markdown_images_in_a_completed_reply_show_their_previews() {
+    let png = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8DwHwAFBQIAX8jx0gAAAABJRU5ErkJggg==";
+    let text = format!("Here is the chart.\n\n![chart](data:image/png;base64,{png})");
+    let mut done = assistant("msg_2", 2000, json!([{ "type": "text", "id": "txt_1", "text": text }]));
+    done["time"]["completed"] = json!(2100);
+    let messages = vec![user("msg_1", 1000, "Show the chart"), done];
+    let on = Info { session: Some(Session { image_preview: Some(true), ..Session::default() }), ..Info::default() };
+    let h = open(30, session(json!({})), messages, Vec::new(), on.clone());
+    // The band row paints the 1x1 image as blocks; without extraction the text alone shows alt text.
+    let screen = h.wait_for("Here is the chart.");
+    assert!(screen.contains("██"), "markdown image preview missing:\n{screen}");
+    assert!(!screen.contains("No preview"), "{screen}");
+
+    // Still streaming: no extraction, so no preview cell at all.
+    let texts = format!("Here is the chart.\n\n![chart](data:image/png;base64,{png})");
+    let live = assistant("msg_2", 2000, json!([{ "type": "text", "id": "txt_1", "text": texts }]));
+    let messages = vec![user("msg_1", 1000, "Show the chart"), live];
+    let h = open(30, session(json!({})), messages, Vec::new(), on);
+    let screen = h.wait_for("Here is the chart.");
+    assert!(!screen.contains("██"), "streaming chart must not preview yet:\n{screen}");
+}
+
 // #63577: with previews off the store keeps no tool-result image bytes; turning previews on reads them back.
 #[test]
 fn tool_result_images_are_dropped_while_previews_are_off_and_restored_when_turned_on() {

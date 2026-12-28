@@ -28,6 +28,8 @@ pub struct TextPart {
     streaming: Cell<bool>,
     /// The last markdown image extraction, keyed by (text, directory) like the TS memo.
     markdown_cache: RefCell<Option<MarkdownCache>>,
+    /// The widget-free parser for markdown image extraction, independent of Find.
+    markdown_parser: RefCell<Option<opencode_tui_ui::markdown::MarkdownParser>>,
     /// The videos the text names, under it, while the transcript shows media.
     images: Images,
     /// The files whose existence this part asked about.
@@ -59,6 +61,7 @@ impl TextPart {
             find: FindMarkdown::hook_free(),
             streaming: Cell::new(true),
             markdown_cache: RefCell::default(),
+            markdown_parser: RefCell::default(),
             images,
             asked: RefCell::default(),
             found,
@@ -195,9 +198,18 @@ impl TextPart {
         {
             return cache.sources.clone();
         }
-        let parsed = cx.find.map_or_else(opencode_tui_ui::markdown::ParsedMarkdown::default, |find| {
-            find.parse_markdown(cx.tui, text, cx.conceal)
-        });
+        let parsed = {
+            let mut slot = self.markdown_parser.borrow_mut();
+            if slot.is_none() {
+                *slot = opencode_tui_ui::markdown::MarkdownParser::new(cx.app).ok();
+            }
+            match slot.as_mut() {
+                Some(parser) => parser.parse(cx.app, text, cx.renderers, cx.conceal, cx.syntax, |spans, icx| {
+                    session_links::transform_readonly(cx.tui, spans, icx)
+                }),
+                None => return Vec::new(),
+            }
+        };
         let mut candidates: Vec<(String, String)> = Vec::new();
         for block in &parsed.blocks {
             if let opencode_tui_ui::markdown::ShownBlock::Prose { links, source, .. }

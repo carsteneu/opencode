@@ -456,9 +456,12 @@ pub fn valid_session_image_uri(value: &str) -> Option<String> {
             return None;
         }
         let payload = value.split_once(',').map(|(_, tail)| tail).unwrap_or_default();
+        let body = payload.trim_end_matches('=');
         if payload.len() % 4 == 1
             || payload.is_empty()
-            || !payload.bytes().all(|byte| byte.is_ascii_alphanumeric() || byte == b'+' || byte == b'/' || byte == b'=')
+            || payload.len() - body.len() > 2
+            || body.is_empty()
+            || !body.bytes().all(|byte| byte.is_ascii_alphanumeric() || byte == b'+' || byte == b'/')
         {
             return None;
         }
@@ -480,13 +483,18 @@ pub fn valid_session_image_uri(value: &str) -> Option<String> {
     Some(value.to_owned())
 }
 
-/// Whether `value` is an allowlisted base64 data image (`isSessionDataImageUri`).
+/// Whether `value` is an allowlisted base64 data image (`isSessionDataImageUri`):
+/// the type must be followed immediately by `;base64,`, as the reference regex requires.
 pub fn is_session_data_image_uri(value: &str) -> bool {
-    let Some(rest) = value.strip_prefix("data:") else { return false };
-    let Some((kind, _)) = rest.split_once(';') else { return false };
-    let kind = kind.to_ascii_lowercase();
-    (kind == "image/png" || kind == "image/jpeg" || kind == "image/jpg" || kind == "image/webp" || kind == "image/gif")
-        && rest.contains(";base64,")
+    let Some((head, _)) = value.split_once(',') else { return false };
+    let Some(kind) = head.strip_prefix("data:") else { return false };
+    let Some((mime, params)) = kind.split_once(';') else { return false };
+    params.eq_ignore_ascii_case("base64")
+        && (mime.eq_ignore_ascii_case("image/png")
+            || mime.eq_ignore_ascii_case("image/jpeg")
+            || mime.eq_ignore_ascii_case("image/jpg")
+            || mime.eq_ignore_ascii_case("image/webp")
+            || mime.eq_ignore_ascii_case("image/gif"))
 }
 
 /// Whether an IP literal may be fetched (`isPublicImageAddress` / `isPublicIpv4` guards).
@@ -553,6 +561,9 @@ fn is_public_ipv4(value: u32) -> bool {
     if first == 192 && second == 88 && (value >> 8) & 0xff == 99 {
         return false;
     }
+    if first == 198 && second == 51 && (value >> 8) & 0xff == 100 {
+        return false;
+    }
     if first == 198 && (second == 18 || second == 19) {
         return false;
     }
@@ -590,16 +601,17 @@ pub fn local_image_path(source: &str) -> Option<String> {
     if value.is_empty() || value.chars().any(|c| (c as u32) < 0x20 || c as u32 == 0x7f) || value.starts_with("//") {
         return None;
     }
-    if value.len() >= 5 && value[..5].eq_ignore_ascii_case("file:") {
+    if value.get(..5).is_some_and(|head| head.eq_ignore_ascii_case("file:")) {
         let url = opencode_api::js::parse_url(&value).ok()?;
         if !matches!(url.host_str(), None | Some("" | "localhost")) {
             return None;
         }
         let mut pathname = url.path().to_owned();
-        if pathname.len() >= 3
+        if pathname.len() >= 4
             && pathname.as_bytes()[0] == b'/'
             && pathname.as_bytes()[1].is_ascii_alphabetic()
             && pathname.as_bytes()[2] == b':'
+            && pathname.as_bytes()[3] == b'/'
         {
             pathname.remove(0);
         }
@@ -636,7 +648,12 @@ pub fn image_source(href: &str, directory: Option<&str>) -> Option<String> {
         return Some(uri);
     }
     let value = local_image_path(href)?;
-    if value.starts_with('/') || (value.len() >= 3 && value.as_bytes()[1] == b':' && value.as_bytes()[2] == b'/') {
+    if value.starts_with('/')
+        || (value.len() >= 3
+            && value.as_bytes()[0].is_ascii_alphabetic()
+            && value.as_bytes()[1] == b':'
+            && value.as_bytes()[2] == b'/')
+    {
         return Some(value);
     }
     let directory = directory?;
