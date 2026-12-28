@@ -177,6 +177,7 @@ impl Viewer {
             .unwrap_or_else(|_| opencode_local::paths::home());
         let default_dir = default_save_directory(&home);
         let weak = Rc::downgrade(self);
+        let closed = Rc::new(Cell::new(false));
         let prompt_slot: Rc<RefCell<Option<Prompt>>> = Rc::default();
         let slot = prompt_slot.clone();
         let tui2 = tui.clone();
@@ -185,6 +186,7 @@ impl Viewer {
                 let (weak2, uri2, label2, home2, cwd2, default2) =
                     (weak.clone(), uri.clone(), label.clone(), home.clone(), cwd.clone(), default_dir.clone());
                 let slot2 = slot.clone();
+                let closed2 = closed.clone();
                 let tui3_weak = Rc::downgrade(&tui2);
                 let (view, handle) = prompt(
                     cx,
@@ -209,8 +211,8 @@ impl Viewer {
                             })
                         }),
                         on_confirm: Some({
-                            let (slot2, home2, cwd2, uri2, label2, _weak2, tui3_weak) =
-                                (slot2.clone(), home2.clone(), cwd2.clone(), uri2.clone(), label2.clone(), weak2.clone(), tui3_weak.clone());
+                            let (slot2, home2, cwd2, uri2, label2, _weak2, tui3_weak, closed2) =
+                                (slot2.clone(), home2.clone(), cwd2.clone(), uri2.clone(), label2.clone(), weak2.clone(), tui3_weak.clone(), closed2.clone());
                             Rc::new(move |value: &str| {
                             let Some(directory) = resolve_session_image_directory(value, &home2, &cwd2) else {
                                 if let Some(tui) = tui3_weak.upgrade() {
@@ -227,11 +229,15 @@ impl Viewer {
                             // The completion binds the prompt slot and the Tui — not the
                             // Viewer, which `replace` has already destroyed (`bind!` is
                             // weak-only, so a Viewer-bound callback would never fire:
-                            // no toast, no dismiss, no busy-clear).
+                            // no toast, no dismiss, no busy-clear). A `closed` guard
+                            // (the TS `closed` flag) drops a completion whose prompt
+                            // was dismissed mid-save, so it cannot close an unrelated
+                            // dialog opened afterwards.
                             let slot_completion = slot2.clone();
                             let dialog_completion = tui.dialogs.clone();
                             let toasts_completion = tui.toasts.clone();
                             let tui_weak_completion = Rc::downgrade(&tui);
+                            let closed_completion = closed2.clone();
                             tui.app.spawn(
                                 async move {
                                     let resolved = resolve_image_to_data_uri(&uri3, &client).await;
@@ -249,6 +255,9 @@ impl Viewer {
                                     }
                                 },
                                 move |_, result| {
+                                    if closed_completion.get() {
+                                        return;
+                                    }
                                     let Some(_tui) = tui_weak_completion.upgrade() else { return };
                                     match result {
                                         Ok(target) => {

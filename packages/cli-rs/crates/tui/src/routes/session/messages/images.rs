@@ -843,6 +843,12 @@ pub struct LoadedImage {
 /// URL could not. Only 2xx, only an allowlisted type, only identity encoding,
 /// and the byte cap holds while streaming; the body is sniffed again.
 pub async fn load_remote_image(url: &url::Url) -> Option<LoadedImage> {
+    // Re-validate the initial URL exactly as TS does (`loadRemoteImage`
+    // re-checks `validSessionImageUri`), so a future unvetted caller cannot
+    // sneak an http or credentialed URL past the call-site gates.
+    if valid_session_image_uri(url.as_str()).is_none() || is_session_data_image_uri(url.as_str()) {
+        return None;
+    }
     let mut current = url.clone();
     for redirects in 0..=MAX_IMAGE_REDIRECTS {
         let host = current.host_str()?.trim_matches(|c| c == '[' || c == ']');
@@ -855,6 +861,7 @@ pub async fn load_remote_image(url: &url::Url) -> Option<LoadedImage> {
         let chosen = public_image_address(&candidates)?;
         let pinned = os_socketaddr(chosen);
         let client = opencode_api::transport::client_builder()
+            .no_proxy()
             .resolve_to_addrs(host, &[pinned])
             .timeout(IMAGE_REQUEST_TIMEOUT)
             .connect_timeout(IMAGE_REQUEST_TIMEOUT)
@@ -1126,9 +1133,10 @@ pub fn save_session_image_bytes(directory: &str, filename: &str, bytes: &[u8]) -
         return Err(std::io::Error::new(std::io::ErrorKind::InvalidInput, "Image save directory is invalid"));
     }
     let dir = std::path::Path::new(directory);
+    let existed = dir.exists();
     std::fs::create_dir_all(dir)?;
     #[cfg(unix)]
-    {
+    if !existed {
         use std::os::unix::fs::PermissionsExt;
         let _ = std::fs::set_permissions(dir, std::fs::Permissions::from_mode(0o700));
     }

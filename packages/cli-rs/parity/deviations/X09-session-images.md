@@ -25,11 +25,13 @@ TS, never as substitutes.
 The loading itself is ported: local files are bounded at 16 MiB and sniffed,
 stored `media:` refs read through the client and must sniff as images, HTTPS
 fetches pin DNS to public addresses only (every resolved address must be
-public) and re-validate, re-resolve and re-pin every redirect hop (at most 3,
-HTTPS only, via `image_redirect` + `fetch_once` — never the transport's
-126-hop follower), cap the body at 16 MiB while streaming, allowlist the
-content type with identity encoding, and sniff the body. Bytes land in the
-row's preview cache, released when the row clears.
+public, proxies disabled so the pin cannot be bypassed) and re-validate,
+re-resolve and re-pin every redirect hop (at most 3, HTTPS only, via
+`image_redirect` + `fetch_once` — never the transport's 126-hop follower),
+cap the body at 16 MiB while streaming, allowlist the content type with
+identity encoding, and sniff the body. The fetcher also re-validates its
+initial URL itself. Bytes land in the row's preview cache, released when the
+row clears.
 
 The save flow is ported: the preview dialog's `s` command (modal priority 1,
 so it beats a global `s`) opens a busy directory prompt defaulting to
@@ -49,6 +51,8 @@ What still differs:
   when its last consumer scrolls away (`acquireImagePreview` refcounting).
   The Rust row holds bytes until the row itself is cleared; a tall transcript
   therefore retains more than TS does, but never loads more than it shows.
+  The remote timeout is per-hop (15 s each, fresh client per hop) rather
+  than one total budget, and there is no 16 KiB response-header cap.
 - The image heuristic is a source containment check (`![alt](href)` literal
   in the block source), not TS's lexer: formatted alt text, title attributes,
   reference-style and angle-bracket hrefs are missed, and a code span holding
@@ -56,6 +60,8 @@ What still differs:
   budgets still apply, and the URI is already in the message text).
 - `data:` sources the probe cannot measure (unknown container) still show
   `No preview` rather than handing bytes to the decoder, as before.
+- Local file reads happen synchronously on the row's paint path (bounded at
+  16 MiB) where TS awaits `fs/promises`; a slow disk can jank that row.
 
 Reason: residency needs scroll-driven acquire/release wiring in the
 transcript rows; the heuristic gap is the native parser's span model (link
