@@ -223,6 +223,21 @@ pub enum FetchError {
 /// the method and body; a change of origin drops the credentials; a target that is not HTTP(S) is an error.
 #[allow(clippy::disallowed_methods)]
 pub async fn fetch(request: reqwest::RequestBuilder) -> Result<reqwest::Response, FetchError> {
+    fetch_with_limit(request, MAX_REDIRECTS).await
+}
+
+/// Sends `request` without following any redirect: the caller owns the hop
+/// policy (the image loader re-validates, re-resolves and re-pins every hop
+/// itself, so `fetch`'s 126-hop http-friendly loop must not run here).
+#[allow(clippy::disallowed_methods)]
+pub async fn fetch_once(request: reqwest::RequestBuilder) -> Result<reqwest::Response, FetchError> {
+    Ok(request.send().await?)
+}
+
+async fn fetch_with_limit(
+    request: reqwest::RequestBuilder,
+    max_redirects: usize,
+) -> Result<reqwest::Response, FetchError> {
     let (client, request) = request.build_split();
     let mut request = request?;
     let mut redirects = 0;
@@ -236,7 +251,7 @@ pub async fn fetch(request: reqwest::RequestBuilder) -> Result<reqwest::Response
             return Ok(response);
         };
         redirects += 1;
-        if redirects > MAX_REDIRECTS {
+        if redirects > max_redirects {
             return Err(FetchError::TooManyRedirects);
         }
         let mut next = next.ok_or(FetchError::StreamedBody)?;

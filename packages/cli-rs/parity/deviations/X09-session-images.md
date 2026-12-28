@@ -25,11 +25,11 @@ TS, never as substitutes.
 The loading itself is ported: local files are bounded at 16 MiB and sniffed,
 stored `media:` refs read through the client and must sniff as images, HTTPS
 fetches pin DNS to public addresses only (every resolved address must be
-public), cap the body at 16 MiB while streaming, allowlist the content type
-with identity encoding, and sniff the body — all through the transport's
-`client_builder`/`fetch` so redirects resolve via `js::join_url` and respect
-the 8192-char URI / 15 s timeout / 3-hop budgets. Bytes land in the row's
-preview cache, released when the row clears.
+public) and re-validate, re-resolve and re-pin every redirect hop (at most 3,
+HTTPS only, via `image_redirect` + `fetch_once` — never the transport's
+126-hop follower), cap the body at 16 MiB while streaming, allowlist the
+content type with identity encoding, and sniff the body. Bytes land in the
+row's preview cache, released when the row clears.
 
 The save flow is ported: the preview dialog's `s` command (modal priority 1,
 so it beats a global `s`) opens a busy directory prompt defaulting to
@@ -38,8 +38,10 @@ field is an error, never the process cwd); the filename is generated from the
 sniffed bytes (declared MIME first, subtype hint, then sniff) with the label
 scrubbed of separators/controls/bidi, capped at 60, Windows device names
 prefixed; the directory is created 0o700 and published uniquely with
-`wx`/0o600 (`-2`, `-3`, … on collision). Success and failure surface as
-toasts, as in TS.
+`wx`/0o600 (`-2`, `-3`, … on collision). The completion is bound to the
+prompt slot and the Tui (not the destroyed Viewer), so success clears the
+dialog with a toast and failure clears the busy state with an error toast,
+as in TS.
 
 What still differs:
 

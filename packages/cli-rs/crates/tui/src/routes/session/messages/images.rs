@@ -837,78 +837,95 @@ pub struct LoadedImage {
     pub mime: &'static str,
 }
 
-/// A validated remote image body (`loadRemoteImage`'s collect step): only 2xx,
-/// only an allowlisted type, only identity encoding, and the byte cap holds
-/// while streaming. The header is only a claim — the body is sniffed again.
+/// A validated remote image body (`loadRemoteImage`): every hop is validated,
+/// resolved and pinned anew (at most [`MAX_IMAGE_REDIRECTS`] hops), so a
+/// redirect cannot downgrade the scheme or reach a private address the first
+/// URL could not. Only 2xx, only an allowlisted type, only identity encoding,
+/// and the byte cap holds while streaming; the body is sniffed again.
 pub async fn load_remote_image(url: &url::Url) -> Option<LoadedImage> {
-    let host = url.host_str()?.trim_matches(|c| c == '[' || c == ']');
-    let port = url.port_or_known_default().unwrap_or(443);
-    let candidates = if let Ok(address) = host.parse::<std::net::IpAddr>() {
-        vec![std::net::SocketAddr::new(address, port)]
-    } else {
-        tokio::net::lookup_host((host, port)).await.ok()?.collect::<Vec<_>>()
-    };
-    let chosen = public_image_address(&candidates)?;
-    if candidates.is_empty() {
-        return None;
-    }
-    let pinned = os_socketaddr(chosen);
-    let client = opencode_api::transport::client_builder()
-        .resolve_to_addrs(host, &[pinned])
-        .timeout(IMAGE_REQUEST_TIMEOUT)
-        .connect_timeout(IMAGE_REQUEST_TIMEOUT)
-        .build()
+    let mut current = url.clone();
+    for redirects in 0..=MAX_IMAGE_REDIRECTS {
+        let host = current.host_str()?.trim_matches(|c| c == '[' || c == ']');
+        let port = current.port_or_known_default().unwrap_or(443);
+        let candidates = if let Ok(address) = host.parse::<std::net::IpAddr>() {
+            vec![std::net::SocketAddr::new(address, port)]
+        } else {
+            tokio::net::lookup_host((host, port)).await.ok()?.collect::<Vec<_>>()
+        };
+        let chosen = public_image_address(&candidates)?;
+        let pinned = os_socketaddr(chosen);
+        let client = opencode_api::transport::client_builder()
+            .resolve_to_addrs(host, &[pinned])
+            .timeout(IMAGE_REQUEST_TIMEOUT)
+            .connect_timeout(IMAGE_REQUEST_TIMEOUT)
+            .build()
+            .ok()?;
+        // `fetch_once` sends exactly one hop; the caller re-validates,
+        // re-resolves and re-pins every redirect itself.
+        let mut response = opencode_api::transport::fetch_once(
+            client
+                .get(current.as_str())
+                .header("accept", "image/png,image/jpeg,image/webp,image/gif")
+                .header("accept-encoding", "identity")
+                .header("user-agent", "opencode-image-preview"),
+        )
+        .await
         .ok()?;
-    let mut response = opencode_api::transport::fetch(
-        client
-            .get(url.as_str())
-            .header("accept", "image/png,image/jpeg,image/webp,image/gif")
-            .header("accept-encoding", "identity")
-            .header("user-agent", "opencode-image-preview"),
-    )
-    .await
-    .ok()?;
-    let status = response.status().as_u16();
-    if !(200..300).contains(&status) {
-        return None;
-    }
-    let content_type = response
-        .headers()
-        .get(reqwest::header::CONTENT_TYPE)
-        .and_then(|value| value.to_str().ok())
-        .unwrap_or("")
-        .split(';')
-        .next()
-        .unwrap_or("")
-        .trim()
-        .to_ascii_lowercase();
-    if !matches!(content_type.as_str(), "image/png" | "image/jpeg" | "image/jpg" | "image/webp" | "image/gif") {
-        return None;
-    }
-    let encoding = response
-        .headers()
-        .get(reqwest::header::CONTENT_ENCODING)
-        .and_then(|value| value.to_str().ok())
-        .unwrap_or("")
-        .trim()
-        .to_ascii_lowercase();
-    if !encoding.is_empty() && encoding != "identity" {
-        return None;
-    }
-    if let Some(length) = response.content_length()
-        && length > MAX_REMOTE_IMAGE_BYTES as u64
-    {
-        return None;
-    }
-    let mut bytes = Vec::new();
-    while let Some(chunk) = response.chunk().await.ok()? {
-        if bytes.len() + chunk.len() > MAX_REMOTE_IMAGE_BYTES {
+        let status = response.status().as_u16();
+        if (300..400).contains(&status) {
+            if redirects >= MAX_IMAGE_REDIRECTS {
+                return None;
+            }
+            let location = response
+                .headers()
+                .get(reqwest::header::LOCATION)
+                .and_then(|value| value.to_str().ok())
+                .map(str::to_owned);
+            current = image_redirect(location.as_deref(), &current, redirects)?;
+            continue;
+        }
+        if !(200..300).contains(&status) {
             return None;
         }
-        bytes.extend_from_slice(&chunk);
+        let content_type = response
+            .headers()
+            .get(reqwest::header::CONTENT_TYPE)
+            .and_then(|value| value.to_str().ok())
+            .unwrap_or("")
+            .split(';')
+            .next()
+            .unwrap_or("")
+            .trim()
+            .to_ascii_lowercase();
+        if !matches!(content_type.as_str(), "image/png" | "image/jpeg" | "image/jpg" | "image/webp" | "image/gif") {
+            return None;
+        }
+        let encoding = response
+            .headers()
+            .get(reqwest::header::CONTENT_ENCODING)
+            .and_then(|value| value.to_str().ok())
+            .unwrap_or("")
+            .trim()
+            .to_ascii_lowercase();
+        if !encoding.is_empty() && encoding != "identity" {
+            return None;
+        }
+        if let Some(length) = response.content_length()
+            && length > MAX_REMOTE_IMAGE_BYTES as u64
+        {
+            return None;
+        }
+        let mut bytes = Vec::new();
+        while let Some(chunk) = response.chunk().await.ok()? {
+            if bytes.len() + chunk.len() > MAX_REMOTE_IMAGE_BYTES {
+                return None;
+            }
+            bytes.extend_from_slice(&chunk);
+        }
+        let mime = sniff_image_mime(&bytes)?;
+        return Some(LoadedImage { bytes, mime });
     }
-    let mime = sniff_image_mime(&bytes)?;
-    Some(LoadedImage { bytes, mime })
+    None
 }
 
 fn os_socketaddr(address: std::net::SocketAddr) -> std::net::SocketAddr {
