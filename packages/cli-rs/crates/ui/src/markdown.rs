@@ -367,12 +367,9 @@ impl MarkdownParser {
         if source.is_empty() {
             return ParsedMarkdown::default();
         }
-        let mut flags = sys::OT_MD_HOOK;
+        let mut flags = sys::OT_MD_HOOK | sys::OT_MD_HYPERLINKS;
         if conceal {
             flags |= sys::OT_MD_CONCEAL;
-        }
-        if hyperlinks(app) {
-            flags |= sys::OT_MD_HYPERLINKS;
         }
         if renderers.math.is_some() {
             flags |= sys::OT_MD_MATH;
