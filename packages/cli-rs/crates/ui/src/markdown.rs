@@ -282,9 +282,19 @@ fn table(theme: &Theme) -> MarkdownTableOptions {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum ShownBlock {
     /// A paragraph or heading after `inline_hook` (including inline math and caller hooks).
-    Prose { top_index: usize, text: String },
+    /// `links` are the block's hyperlink spans as `(visible text, URL)` in order, and `source`
+    /// is the block's inline Markdown source, so callers can tell an image link (`![alt](href)`)
+    /// from a plain link without re-lexing.
+    Prose { top_index: usize, text: String, links: Vec<(String, String)>, source: String },
     /// One GFM table cell after `inline_hook`.
-    TableCell { top_index: usize, row: usize, total_rows: usize, text: String },
+    TableCell {
+        top_index: usize,
+        row: usize,
+        total_rows: usize,
+        text: String,
+        links: Vec<(String, String)>,
+        source: String,
+    },
     /// A fenced or indented code block, classified as plain/fallback [`CodeBlockKind::Code`],
     /// statically drawn built-in [`CodeBlockKind::Drawn`], or third-party [`CodeBlockKind::Dynamic`].
     Code {
@@ -414,6 +424,13 @@ impl MarkdownParser {
                         None => spans,
                     };
                     let spans = inline(spans, &cx);
+                    let links: Vec<(String, String)> = spans
+                        .iter()
+                        .filter(|span| !span.code)
+                        .filter_map(|span| {
+                            span.span.link.clone().map(|url| (span.span.content.as_ref().to_owned(), url.into_owned()))
+                        })
+                        .collect();
                     let mut text = String::with_capacity(spans.iter().map(|span| span.span.content.len()).sum());
                     for span in &spans {
                         text.push_str(span.span.content.as_ref());
@@ -423,9 +440,16 @@ impl MarkdownParser {
                         let row = current_row.get(row_block).copied().unwrap_or(0);
                         let table_block = blocks.get(row_block).map(|row| row.parent_index as usize).unwrap_or(0);
                         let total_rows = table_rows.get(table_block).copied().unwrap_or(1).max(1);
-                        shown.push(ShownBlock::TableCell { top_index, row, total_rows, text });
+                        shown.push(ShownBlock::TableCell {
+                            top_index,
+                            row,
+                            total_rows,
+                            text,
+                            links,
+                            source: inline_source,
+                        });
                     } else {
-                        shown.push(ShownBlock::Prose { top_index, text });
+                        shown.push(ShownBlock::Prose { top_index, text, links, source: inline_source });
                     }
                 }
                 sys::OT_MD_CODE => {

@@ -8,16 +8,27 @@ and drawn as full-width bands that stay visible while a turn streams; the
 preview dialog saves through a directory prompt (default `~/Downloads`,
 unique `wx` publish).
 
-Rust: inline attachment images and tool-result images already render in the
+Rust: inline attachment images and tool-result images render in the
 transcript (`routes/session/messages/images.rs`: `data:` bytes decode
 locally, `media:` refs fetch by hash, `image_preview` config gates them),
-and the media gallery viewer exists (`crate::media`). What is not ported:
+the media gallery viewer exists (`crate::media`), previews are drawn as
+cropped bands under the paint cap (probe, preview height and slices ported),
+and markdown-body image references from completed assistant text are
+extracted behind `completed + image_preview`: the native parser now reports
+each prose/table cell's link spans with its inline source, a link counts as
+an image only when its source holds `![alt](href)`, sources are validated
+(`validSessionImageUri` including the public-IP guards, `localImagePath`,
+directory resolution), deduplicated and bounded at 24, and shown through the
+plain band row — or as rich-media tiles when that flag is on. What is still
+not ported:
 
-- Markdown-body image extraction from assistant text (references in prose
-  become previews), including the remote-load SSRF guards of
-  `session-image-load.ts`.
-- Full-width image bands in the transcript (the Rust client shows bounded
-  tiles instead of banded full-width previews).
+- The remote fetch itself: validated HTTPS sources are extracted but not yet
+  loaded over the network (the TS preview cache with refcounted acquire/
+  release, redirect and SSRF-checked download does not exist here), so a
+  remote markdown image currently has no bytes to draw.
+- Local-file and stored-`media:` loading for markdown sources (only inline
+  `data:` sources decode today), and the visibility residency that drops
+  off-screen previews.
 - The save-image flow from the preview dialog (directory prompt + unique
   publish); the fork's filename sanitization and extension sniffing are not
   in the Rust client.

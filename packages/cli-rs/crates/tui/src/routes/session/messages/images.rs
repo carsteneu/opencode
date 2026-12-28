@@ -432,6 +432,262 @@ pub fn pixel_bands(pixel_height: u32, rows: &[u16]) -> Vec<(u32, u32)> {
         .collect()
 }
 
+/// One image a markdown body declares (`MarkdownImageSource`): the validated
+/// source (remote/inline URI or absolute local path) and its label.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct MarkdownImageSource {
+    pub source: String,
+    pub label: String,
+}
+
+/// Markdown image references per text part are bounded here (`MARKDOWN_IMAGE_LIMIT`).
+pub const MARKDOWN_IMAGE_LIMIT: usize = 24;
+
+/// A source is validated exactly as the TS loader accepts it (`validSessionImageUri`):
+/// trimmed, then either an allowlisted base64 data image (payload shape and length
+/// checked, at most 8 Mi chars) or an `https:` URL without credentials (host IP literals
+/// must be public). Anything else is not a URI source.
+pub fn valid_session_image_uri(value: &str) -> Option<String> {
+    if value.trim() != value {
+        return None;
+    }
+    if is_session_data_image_uri(value) {
+        if value.len() > 8 * 1024 * 1024 {
+            return None;
+        }
+        let payload = value.split_once(',').map(|(_, tail)| tail).unwrap_or_default();
+        if payload.len() % 4 == 1
+            || payload.is_empty()
+            || !payload.bytes().all(|byte| byte.is_ascii_alphanumeric() || byte == b'+' || byte == b'/' || byte == b'=')
+        {
+            return None;
+        }
+        return Some(value.to_owned());
+    }
+    if value.len() > 8192 {
+        return None;
+    }
+    let url = opencode_api::js::parse_url(value).ok()?;
+    if url.scheme() != "https" || !url.username().is_empty() || url.password().is_some() {
+        return None;
+    }
+    let host = url.host_str()?.trim_matches(|c| c == '[' || c == ']');
+    if let Ok(address) = host.parse::<std::net::IpAddr>()
+        && !is_public_image_address(address)
+    {
+        return None;
+    }
+    Some(value.to_owned())
+}
+
+/// Whether `value` is an allowlisted base64 data image (`isSessionDataImageUri`).
+pub fn is_session_data_image_uri(value: &str) -> bool {
+    let Some(rest) = value.strip_prefix("data:") else { return false };
+    let Some((kind, _)) = rest.split_once(';') else { return false };
+    let kind = kind.to_ascii_lowercase();
+    (kind == "image/png" || kind == "image/jpeg" || kind == "image/jpg" || kind == "image/webp" || kind == "image/gif")
+        && rest.contains(";base64,")
+}
+
+/// Whether an IP literal may be fetched (`isPublicImageAddress` / `isPublicIpv4` guards).
+pub fn is_public_image_address(address: std::net::IpAddr) -> bool {
+    match address {
+        std::net::IpAddr::V4(ipv4) => is_public_ipv4(u32::from(ipv4)),
+        std::net::IpAddr::V6(ipv6) => {
+            let segments = ipv6.segments();
+            let value = segments.iter().fold(0u128, |acc, seg| (acc << 16) | u128::from(*seg));
+            if value >> 32 == 0xffff {
+                return is_public_ipv4((value & 0xffff_ffff) as u32);
+            }
+            if value >> 32 == 0xffff_0000 {
+                return false;
+            }
+            !BLOCKED_IPV6.iter().any(|(network, prefix)| {
+                let shift = 128 - prefix;
+                value >> shift == ipv6_value(network) >> shift
+            })
+        }
+    }
+}
+
+const BLOCKED_IPV6: &[(&str, u32)] = &[
+    ("::", 96),
+    ("64:ff9b::", 96),
+    ("64:ff9b:1::", 48),
+    ("100::", 64),
+    ("2001::", 23),
+    ("2001:db8::", 32),
+    ("2002::", 16),
+    ("3fff::", 20),
+    ("5f00::", 16),
+    ("fc00::", 7),
+    ("fec0::", 10),
+    ("fe80::", 10),
+    ("ff00::", 8),
+];
+
+fn ipv6_value(text: &str) -> u128 {
+    text.parse::<std::net::Ipv6Addr>()
+        .map(|address| address.segments().iter().fold(0u128, |acc, seg| (acc << 16) | u128::from(*seg)))
+        .unwrap_or(0)
+}
+
+fn is_public_ipv4(value: u32) -> bool {
+    let first = value >> 24;
+    let second = (value >> 16) & 0xff;
+    if first == 0 || first == 10 || first == 127 || first >= 224 {
+        return false;
+    }
+    if first == 100 && (64..=127).contains(&second) {
+        return false;
+    }
+    if first == 169 && second == 254 {
+        return false;
+    }
+    if first == 172 && (16..=31).contains(&second) {
+        return false;
+    }
+    if first == 192 && (second == 0 || second == 168) {
+        return false;
+    }
+    if first == 192 && second == 88 && (value >> 8) & 0xff == 99 {
+        return false;
+    }
+    if first == 198 && (second == 18 || second == 19) {
+        return false;
+    }
+    if first == 203 && second == 0 && (value >> 8) & 0xff == 113 {
+        return false;
+    }
+    true
+}
+
+/// Percent-decodes one path segment without failing the whole source on a bad escape.
+fn decode_component(value: &str) -> Option<String> {
+    let bytes = value.as_bytes();
+    let mut out = Vec::with_capacity(bytes.len());
+    let mut index = 0;
+    while index < bytes.len() {
+        if bytes[index] == b'%' {
+            let hex = value.get(index + 1..index + 3)?;
+            let byte = u8::from_str_radix(hex, 16).ok()?;
+            out.push(byte);
+            index += 3;
+        } else {
+            out.push(bytes[index]);
+            index += 1;
+        }
+    }
+    String::from_utf8(out).ok()
+}
+
+/// The file a markdown image source names (`localImagePath`): backslashes and `%5C`
+/// become `/`, control characters and protocol-relative sources are refused, `file:`
+/// URLs must be local, and any other scheme (except a Windows drive) is not a file.
+pub fn local_image_path(source: &str) -> Option<String> {
+    let replaced: String = source.trim().chars().flat_map(|c| if c == '\\' { vec!['/'] } else { vec![c] }).collect();
+    let value = replaced.replace("%5C", "/").replace("%5c", "/");
+    if value.is_empty() || value.chars().any(|c| (c as u32) < 0x20 || c as u32 == 0x7f) || value.starts_with("//") {
+        return None;
+    }
+    if value.len() >= 5 && value[..5].eq_ignore_ascii_case("file:") {
+        let url = opencode_api::js::parse_url(&value).ok()?;
+        if !matches!(url.host_str(), None | Some("" | "localhost")) {
+            return None;
+        }
+        let mut pathname = url.path().to_owned();
+        if pathname.len() >= 3
+            && pathname.as_bytes()[0] == b'/'
+            && pathname.as_bytes()[1].is_ascii_alphabetic()
+            && pathname.as_bytes()[2] == b':'
+        {
+            pathname.remove(0);
+        }
+        return decode_path(&pathname);
+    }
+    if let Some(scheme_end) = value.find(':') {
+        let scheme = &value[..scheme_end];
+        let has_scheme = !scheme.is_empty()
+            && scheme.chars().next().is_some_and(|c| c.is_ascii_alphabetic())
+            && scheme.chars().all(|c| c.is_ascii_alphanumeric() || matches!(c, '+' | '-' | '.'));
+        let drive = scheme.len() == 1 && value[scheme_end + 1..].starts_with('/');
+        if has_scheme && !drive {
+            return None;
+        }
+    }
+    decode_path(&value)
+}
+
+fn decode_path(value: &str) -> Option<String> {
+    let decoded = decode_component(value)?;
+    if decoded.chars().any(|c| (c as u32) < 0x20 || c as u32 == 0x7f)
+        || decoded.starts_with("//")
+        || decoded.starts_with("\\\\")
+    {
+        return None;
+    }
+    Some(decoded)
+}
+
+/// What one markdown image reference names (`imageSource`): a validated URI, else an
+/// absolute local path, else the path resolved against the session directory.
+pub fn image_source(href: &str, directory: Option<&str>) -> Option<String> {
+    if let Some(uri) = valid_session_image_uri(href) {
+        return Some(uri);
+    }
+    let value = local_image_path(href)?;
+    if value.starts_with('/') || (value.len() >= 3 && value.as_bytes()[1] == b':' && value.as_bytes()[2] == b'/') {
+        return Some(value);
+    }
+    let directory = directory?;
+    Some(opencode_util::path::Flavor::of(directory).resolve(&[directory, &value]))
+}
+
+/// The label a markdown image carries (`imageLabel`): controls become spaces, trimmed, capped.
+pub fn image_label(value: &str) -> String {
+    let cleaned: String = value
+        .chars()
+        .map(|c| {
+            let code = c as u32;
+            if code <= 0x1f
+                || (0x7f..=0x9f).contains(&code)
+                || matches!(code, 0x200e | 0x200f | 0x202a..=0x202e | 0x2066..=0x2069)
+            {
+                ' '
+            } else {
+                c
+            }
+        })
+        .collect();
+    let trimmed = cleaned.trim();
+    let label: String = trimmed.chars().take(120).collect();
+    if label.is_empty() { "Image".to_owned() } else { label }
+}
+
+/// The previews one text part declares, lexed so escaped/code/raw-HTML/plain-link
+/// forms stay out (`markdownImageSources`). `candidates` are the lexer's image
+/// tokens in document order as `(href, text)`; each is resolved, deduplicated on
+/// the whole source, and bounded by [`MARKDOWN_IMAGE_LIMIT`].
+pub fn markdown_image_sources<I>(candidates: I, directory: Option<&str>) -> Vec<MarkdownImageSource>
+where
+    I: IntoIterator<Item = (String, String)>,
+{
+    let mut seen: Vec<String> = Vec::new();
+    let mut images = Vec::new();
+    for (href, text) in candidates {
+        if images.len() >= MARKDOWN_IMAGE_LIMIT {
+            break;
+        }
+        let Some(source) = image_source(&href, directory) else { continue };
+        if seen.contains(&source) {
+            continue;
+        }
+        seen.push(source.clone());
+        images.push(MarkdownImageSource { source, label: image_label(&text) });
+    }
+    images
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -480,5 +736,55 @@ mod tests {
         assert_eq!(preview_height(3, 32, None), 32);
         // Absurd aspect is bounded by columns*6.
         assert_eq!(preview_height(24, 10, Some((1, 100))), 60);
+    }
+
+    #[test]
+    fn valid_uris_accept_only_public_https_and_clean_data() {
+        let one = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8DwHwAFBQIAX8jx0gAAAABJRU5ErkJggg==";
+        let data = format!("data:image/png;base64,{one}");
+        assert_eq!(valid_session_image_uri(&data).as_deref(), Some(data.as_str()));
+        assert!(is_session_data_image_uri(&data));
+        assert_eq!(valid_session_image_uri(" data:image/png;base64,AAAA"), None);
+        assert_eq!(valid_session_image_uri("data:image/png,AAAA"), None);
+        assert_eq!(valid_session_image_uri("data:image/png;base64,A"), None);
+        assert_eq!(valid_session_image_uri("http://example.com/a.png"), None);
+        assert_eq!(valid_session_image_uri("https://user@example.com/a.png"), None);
+        assert_eq!(valid_session_image_uri("https://127.0.0.1/a.png"), None);
+        assert_eq!(valid_session_image_uri("https://[::1]/a.png"), None);
+        assert_eq!(
+            valid_session_image_uri("https://[2606:4700:4700::1111]/a.png").as_deref(),
+            Some("https://[2606:4700:4700::1111]/a.png")
+        );
+        assert_eq!(valid_session_image_uri("https://example.com/a.png").as_deref(), Some("https://example.com/a.png"));
+    }
+
+    #[test]
+    fn local_paths_decode_and_resolve_against_the_directory() {
+        assert_eq!(local_image_path("chart%20one.png").as_deref(), Some("chart one.png"));
+        assert_eq!(local_image_path("C:%5Ctmp%5Cchart.png").as_deref(), Some("C:/tmp/chart.png"));
+        assert_eq!(local_image_path("file:///tmp/chart.png").as_deref(), Some("/tmp/chart.png"));
+        assert_eq!(local_image_path("file://example.com/tmp/chart.png"), None);
+        assert_eq!(local_image_path("//server/share/chart.png"), None);
+        assert_eq!(local_image_path("https://example.com/chart.png"), None);
+        assert_eq!(image_source("rel/chart.png", Some("/work")).as_deref(), Some("/work/rel/chart.png"));
+        assert_eq!(image_source("rel/chart.png", None), None);
+        assert_eq!(image_source("/abs/chart.png", None).as_deref(), Some("/abs/chart.png"));
+    }
+
+    #[test]
+    fn markdown_sources_dedupe_bound_and_label() {
+        let candidates = vec![
+            ("a.png".to_owned(), "  first\u{200e} chart  ".to_owned()),
+            ("a.png".to_owned(), "dup".to_owned()),
+            ("https://127.0.0.1/x.png".to_owned(), "private".to_owned()),
+            ("/abs/b.png".to_owned(), String::new()),
+        ];
+        let sources = markdown_image_sources(candidates, Some("/work"));
+        assert_eq!(sources.len(), 2);
+        assert_eq!(sources[0].source, "/work/a.png");
+        assert_eq!(sources[0].label, "first  chart");
+        assert_eq!(sources[1].source, "/abs/b.png");
+        assert_eq!(sources[1].label, "Image");
+        assert_eq!(image_label("x".repeat(200).as_str()).chars().count(), 120);
     }
 }

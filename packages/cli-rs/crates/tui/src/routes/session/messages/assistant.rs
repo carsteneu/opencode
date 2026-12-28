@@ -10,6 +10,13 @@ use super::list::{Context, RowEvent};
 use crate::features::session_links::{self, Links};
 use crate::prelude::*;
 
+/// One memoised markdown-image extraction (`textPartImageSources`' cache entry).
+struct MarkdownCache {
+    text: String,
+    directory: Option<String>,
+    sources: Vec<super::images::MarkdownImageSource>,
+}
+
 /// Assistant text: Markdown in a box padded 3 from the left, streaming until the message
 /// completes.
 pub struct TextPart {
@@ -19,6 +26,8 @@ pub struct TextPart {
     /// Hook-free until the text first may hold inline math or a session ID.
     find: FindMarkdown,
     streaming: Cell<bool>,
+    /// The last markdown image extraction, keyed by (text, directory) like the TS memo.
+    markdown_cache: RefCell<Option<MarkdownCache>>,
     /// The videos the text names, under it, while the transcript shows media.
     images: Images,
     /// The files whose existence this part asked about.
@@ -49,6 +58,7 @@ impl TextPart {
             _links: links,
             find: FindMarkdown::hook_free(),
             streaming: Cell::new(true),
+            markdown_cache: RefCell::default(),
             images,
             asked: RefCell::default(),
             found,
@@ -127,11 +137,18 @@ impl TextPart {
         if !text.is_empty() {
             self.find.sync(cx, &self.markdown, &self._links, &message.id.0, FindPartId::Text(ordinal), text);
         }
-        self.show_media(cx, message, ordinal);
+        self.show_media(cx, message, ordinal, part);
     }
 
-    /// The existing videos this text names, once the reply has finished (`SessionMedia` under `TextPart`).
-    fn show_media(&self, cx: &Context<'_>, message: &SessionMessageAssistant, ordinal: usize) {
+    /// The existing videos this text names, once the reply has finished (`SessionMedia` under `TextPart`),
+    /// and — without rich media — the images its markdown declares (`TextImages`).
+    fn show_media(
+        &self,
+        cx: &Context<'_>,
+        message: &SessionMessageAssistant,
+        ordinal: usize,
+        part: &SessionMessageAssistantText,
+    ) {
         self.key.set(cx.lookup.key(&message.id.0));
         let items = match cx.directory.filter(|_| cx.rich_media && message.time.completed.is_some()) {
             Some(directory) => {
@@ -149,8 +166,56 @@ impl TextPart {
         };
         if cx.rich_media {
             self.images.update_media(cx, items);
-        } else {
-            self.images.root().visible(false);
+            return;
         }
+        let sources = self.markdown_sources(cx, message, part);
+        let uris: Vec<String> = sources.into_iter().map(|image| image.source).collect();
+        self.images.update(cx, uris);
+    }
+
+    /// The images `part` declares, parsed once per (text, directory) like the TS memo:
+    /// only a completed message with previews enabled is ever read (`textPartImageSources`).
+    fn markdown_sources(
+        &self,
+        cx: &Context<'_>,
+        message: &SessionMessageAssistant,
+        part: &SessionMessageAssistantText,
+    ) -> Vec<super::images::MarkdownImageSource> {
+        if message.time.completed.is_none() || !cx.image_preview {
+            return Vec::new();
+        }
+        let text = part.text.as_str();
+        if !text.contains("![") {
+            return Vec::new();
+        }
+        let directory = cx.directory;
+        if let Some(cache) = self.markdown_cache.borrow().as_ref()
+            && cache.text == text
+            && cache.directory.as_deref() == directory
+        {
+            return cache.sources.clone();
+        }
+        let parsed = cx.find.map_or_else(opencode_tui_ui::markdown::ParsedMarkdown::default, |find| {
+            find.parse_markdown(cx.tui, text, cx.conceal)
+        });
+        let mut candidates: Vec<(String, String)> = Vec::new();
+        for block in &parsed.blocks {
+            if let opencode_tui_ui::markdown::ShownBlock::Prose { links, source, .. }
+            | opencode_tui_ui::markdown::ShownBlock::TableCell { links, source, .. } = block
+            {
+                for (label, href) in links {
+                    if source.contains(&format!("![{label}]({href})")) {
+                        candidates.push((href.clone(), label.clone()));
+                    }
+                }
+            }
+        }
+        let sources = super::images::markdown_image_sources(candidates, directory);
+        *self.markdown_cache.borrow_mut() = Some(MarkdownCache {
+            text: text.to_owned(),
+            directory: directory.map(str::to_owned),
+            sources: sources.clone(),
+        });
+        sources
     }
 }

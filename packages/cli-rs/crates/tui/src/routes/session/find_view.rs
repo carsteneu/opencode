@@ -1395,12 +1395,12 @@ fn prepare_pass(inner: &mut FindMarkdownInner, parsed: &ParsedMarkdown, pattern:
     let mut assumed = Vec::new();
     for block in &parsed.blocks {
         match block {
-            ShownBlock::Prose { top_index, text } => {
+            ShownBlock::Prose { top_index, text, .. } => {
                 let count = find_ranges(text, Some(pattern)).len();
                 inner.prose_plan.push_back((*top_index, cursor));
                 cursor += count;
             }
-            ShownBlock::TableCell { top_index, row, total_rows, text } => {
+            ShownBlock::TableCell { top_index, row, total_rows, text, .. } => {
                 let count = find_ranges(text, Some(pattern)).len();
                 inner.table_plan.push_back((*top_index, *row, *total_rows, cursor));
                 cursor += count;
