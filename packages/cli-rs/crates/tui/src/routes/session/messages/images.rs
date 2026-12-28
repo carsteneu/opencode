@@ -28,8 +28,8 @@ pub struct Images {
     data: Data,
     tui: std::rc::Weak<crate::app::Tui>,
     root: View,
-    /// The images shown, and the height of their cells.
-    rendered: RefCell<Option<(Gallery, u16)>>,
+    /// The images shown, and the terminal size they were laid out at.
+    rendered: RefCell<Option<(Gallery, (u16, u16))>>,
     /// Bytes read for `media:` refs, by URI, shared by the row's images.
     media: Rc<RefCell<HashMap<String, Vec<u8>>>>,
     texts: Rc<RefCell<Vec<Text>>>,
@@ -100,9 +100,16 @@ impl Images {
             self.root.clear();
         }
         let uris = if cx.image_preview { uris } else { Vec::new() };
-        let (_, rows) = cx.app.size();
+        let (cols, rows) = cx.app.size();
+        // Three cells side by side (the row this code always had); each cell's
+        // height follows the probed aspect at the cell width, split into bands
+        // under the renderer's paint cap so tall images stay visible.
+        let columns = cols.saturating_sub(5).max(1);
+        let aspect = crate::media::Media::cell_aspect(cx.tui);
+        let max_band = (rows.max(1) / 2).max(4);
         let height = (rows / 4).clamp(4, 8);
-        let same = |(shown, at): &(Gallery, u16)| *at == height && shown.iter().map(|(uri, _)| uri).eq(&uris);
+        let same =
+            |(shown, at): &(Gallery, (u16, u16))| *at == (cols, rows) && shown.iter().map(|(uri, _)| uri).eq(&uris);
         if self.rendered.borrow().as_ref().is_some_and(same) {
             return;
         }
@@ -112,14 +119,27 @@ impl Images {
         // The row's one copy of its images, which every cell's click shares; the viewer copies it when one opens it.
         let images: Gallery = uris.into_iter().map(|uri| (uri, None)).collect();
         for (index, (uri, _)) in images.iter().take(VISIBLE).enumerate() {
+            let probe = probe_data_image(uri);
+            let size = match probe {
+                Probe::Measured { width, height } => Some((width, height)),
+                _ => None,
+            };
+            let total = match size {
+                // A measured image keeps its aspect height; an unmeasured or
+                // undecodable one keeps the row's plain cell height, so its
+                // `No preview` sits where the `+N more` cell's text sits.
+                Some(_) => preview_height_aspect(rows, columns, size, aspect).clamp(4, height * 2),
+                None => height,
+            };
             let cell = View::new(&self.app)
+                .column()
                 .width(height * 2)
-                .height(height)
+                .height(total)
                 .basis(Length::Cells(f32::from(height * 2)))
                 .shrink(1.0)
                 .align_items(Align::Center)
                 .justify(Justify::Center);
-            self.show(&cell, uri);
+            self.show(&cell, uri, total, max_band);
             let (tui, images) = (self.tui.clone(), images.clone());
             cell.mouse_pointer(MousePointer::POINTER).on_mouse(move |cx, event| {
                 if event.kind != MouseEventKind::Up(MouseButton::Left) {
@@ -145,14 +165,14 @@ impl Images {
             );
             self.texts.borrow_mut().push(more);
         }
-        *self.rendered.borrow_mut() = Some((images, height));
+        *self.rendered.borrow_mut() = Some((images, (cols, rows)));
     }
 
     /// Puts the image, or `No preview` when it cannot load, into `cell`.
-    fn show(&self, cell: &View, uri: &str) {
+    fn show(&self, cell: &View, uri: &str, rows_total: u16, max_band: u16) {
         if let Some(hash) = media_hash(uri) {
             if let Some(bytes) = self.media.borrow().get(uri) {
-                place(&self.app, cell, Some(bytes), &self.texts, uri);
+                place(&self.app, cell, Some(bytes), &self.texts, uri, rows_total, max_band);
                 return;
             }
             let client = self.data.client().clone();
@@ -161,18 +181,26 @@ impl Images {
             let texts = self.texts.clone();
             self.app.spawn(async move { client.experimental_media_get(&input).await }, move |_, result| {
                 let bytes = result.ok().map(|bytes| bytes.to_vec());
-                place(&app, &cell, bytes.as_deref(), &texts, &uri);
+                place(&app, &cell, bytes.as_deref(), &texts, &uri, rows_total, max_band);
                 if let Some(bytes) = bytes {
                     media.borrow_mut().insert(uri, bytes);
                 }
             });
             return;
         }
-        place(&self.app, cell, data_uri(uri).as_deref(), &self.texts, uri);
+        place(&self.app, cell, data_uri(uri).as_deref(), &self.texts, uri, rows_total, max_band);
     }
 }
 
-fn place(app: &App, cell: &View, bytes: Option<&[u8]>, texts: &RefCell<Vec<Text>>, uri: &str) {
+fn place(
+    app: &App,
+    cell: &View,
+    bytes: Option<&[u8]>,
+    texts: &RefCell<Vec<Text>>,
+    uri: &str,
+    rows_total: u16,
+    max_band: u16,
+) {
     cell.clear();
     // Over the inline pixel budget the payload is refused before decoding,
     // as in the TS fork (`probeSessionImage` / `inlineImageBudgetExceeded`).
@@ -182,17 +210,42 @@ fn place(app: &App, cell: &View, bytes: Option<&[u8]>, texts: &RefCell<Vec<Text>
         texts.borrow_mut().push(text);
         return;
     }
-    let image = ImageView::new(app).fit(ImageFit::Cover).width(Length::Percent(100.0)).height(Length::Percent(100.0));
-    match bytes.map(|bytes| image.load(bytes)) {
-        Some(Ok(image)) => {
-            cell.add(&image);
-        }
-        _ => {
-            let text = Text::new(app, "No preview");
-            cell.add(&text);
-            texts.borrow_mut().push(text);
-        }
-    };
+    // One image per band, cropped to its pixel share (the TS `SessionImageBands`
+    // extract): every renderable stays under the paint cap while the stack
+    // reproduces the whole image at full width. Bytes no header names are no
+    // preview (the decoder would only paint an empty view).
+    let bands = slice_rows(rows_total, max_band);
+    let pixel_height = bytes.and_then(opencode_plugin::abi::image_size).map(|(_, height)| height).unwrap_or(0);
+    if pixel_height == 0 {
+        let text = Text::new(app, "No preview");
+        cell.add(&text);
+        texts.borrow_mut().push(text);
+        return;
+    }
+    let pixels = pixel_bands(pixel_height, &bands);
+    for (index, band_rows) in bands.iter().enumerate() {
+        let band = View::new(app).width(Length::Percent(100.0)).height(*band_rows).shrink(1.0);
+        let image =
+            ImageView::new(app).fit(ImageFit::Fill).width(Length::Percent(100.0)).height(Length::Percent(100.0));
+        match bytes.map(|bytes| image.load(bytes)) {
+            Some(Ok(image)) => {
+                if pixel_height > 0 {
+                    let (top, height) = pixels[index];
+                    let width = opencode_plugin::abi::image_size(bytes.unwrap()).map(|(w, _)| w).unwrap_or(0);
+                    image.crop(Some(opentui::native::Crop { left: 0, top, width, height }));
+                }
+                band.add(&image);
+                cell.add(&band);
+            }
+            _ => {
+                let text = Text::new(app, "No preview");
+                band.add(&text);
+                cell.add(&band);
+                texts.borrow_mut().push(text);
+                return;
+            }
+        };
+    }
 }
 
 /// The images of a user message's attachments, each once (`deduplicateVisibleImages`).
