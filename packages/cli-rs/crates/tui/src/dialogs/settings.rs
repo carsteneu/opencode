@@ -239,7 +239,7 @@ pub const SETTINGS: &[Setting] = &[
             &["session", "image_preview"],
             "Whether images are shown in the chat",
             false,
-            &["attachments", "images", "tool output"],
+            &["attachments", "images", "tool output", "markdown"],
         ),
         Lit::Bool(true),
     ),

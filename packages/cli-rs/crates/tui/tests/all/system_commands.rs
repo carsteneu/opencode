@@ -67,6 +67,9 @@ fn copy_on_select_copies_the_drag_and_ctrl_c_clears_it_then_exits() {
 
     app.press("ctrl+c");
     assert_eq!(app.app().selected_text(), None);
+    // The guarded exit key arms first (TS fork two-press guard); the second press quits.
+    assert!(!app.app().is_quitting());
+    app.press("ctrl+c");
     assert!(app.app().is_quitting());
     assert_eq!(capture.0.copied.borrow().len(), 1);
 }
@@ -100,6 +103,9 @@ fn manual_copy_waits_for_ctrl_c_or_a_right_click_and_escape_clears() {
 
     app.press("escape");
     assert_eq!(app.app().selected_text(), None);
+    // First press on the empty prompt arms the two-press guard; the second quits.
+    app.press("ctrl+c");
+    assert!(!app.app().is_quitting());
     app.press("ctrl+c");
     assert!(app.app().is_quitting());
 }
@@ -132,6 +138,9 @@ fn primary_and_both_copy_modes_route_selection_and_ctrl_c() {
     assert_eq!(capture.0.copied.borrow().len(), 1);
     app.press("ctrl+c");
     assert_eq!(app.app().selected_text(), None);
+    // First press on the empty prompt arms the two-press guard; the second quits.
+    assert!(!app.app().is_quitting());
+    app.press("ctrl+c");
     assert!(app.app().is_quitting());
 }
 

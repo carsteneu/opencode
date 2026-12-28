@@ -92,6 +92,13 @@ struct State {
     latest_delta_at: Cell<Option<i64>>,
     /// The rate the footer cell shows, rounded.
     shown: Cell<i64>,
+    /// The rate the cell last drew; an unchanged rate keeps the cell instead of
+    /// repainting it on every delta batch.
+    drawn: Cell<Option<i64>>,
+    /// When the shown rate was last recomputed, on the host clock. Like the TS
+    /// timer (`REFRESH_MS`), a batch may recompute at most once per window: a
+    /// background stream must not repaint the cell on every delta.
+    refreshed_at: Cell<Option<i64>>,
 }
 
 fn setup(setup: &mut abi::Setup) -> Result<(), String> {
@@ -114,22 +121,29 @@ fn setup(setup: &mut abi::Setup) -> Result<(), String> {
                 counted.characters.set(0.0);
                 counted.meter.borrow_mut().reset();
                 counted.latest_delta_at.set(None);
+                counted.refreshed_at.set(None);
                 counted.shown.set(0);
             }
             counted.characters.set(counted.characters.get() + delta.chars().count() as f64);
-            // Fractional estimate so short deltas still move the meter.
+            // Fractional estimate so short deltas still move the meter. The meter runs
+            // on the host's clock (`Host::app().now()`, the clock tests advance), not the
+            // wall clock: with wall time a background session's deltas would move the
+            // rate and repaint the visible footer on every batch.
             let tokens = counted.characters.get() / 4.0;
-            let now = now_ms();
+            let now = now_ms(host);
             counted.meter.borrow_mut().add(tokens, now);
             counted.latest_delta_at.set(Some(now));
             changed = true;
         }
         if changed {
-            refresh(&counted);
+            refresh(&counted, host);
         }
     });
 
     // The footer cell is permanent (idle `out ~0 tk/s`) and shows only with details.
+    // It re-renders only when the shown rate actually changes: `on_deltas` still runs
+    // per batch, but a redraw with an unchanged rate must not repaint the footer on
+    // every streamed delta (frames the background-stream tests forbid).
     let shown = state.clone();
     setup.surface(Surface::new(ROOT, Place::Slot(Placement::append(slot::PROMPT_FOOTER)), move |cx| {
         let changed = &cx.input.changed;
@@ -142,6 +156,10 @@ fn setup(setup: &mut abi::Setup) -> Result<(), String> {
             return hidden(ROOT);
         }
         let rate = shown.shown.get();
+        if shown.drawn.get() == Some(rate) && !changed.all {
+            return kept(ROOT);
+        }
+        shown.drawn.set(Some(rate));
         Node::text([Span::new(format!("out ~{rate} tk/s")).fg("text.muted")])
             .wrap(Wrap::None)
             .layout(Layout::default().shrink(false))
@@ -151,9 +169,15 @@ fn setup(setup: &mut abi::Setup) -> Result<(), String> {
     Ok(())
 }
 
-/// Recomputes the shown rate from the meter at `now` (the TS `refresh`).
-fn refresh(state: &State) {
-    let now = now_ms();
+/// Recomputes the shown rate from the meter at the host clock's `now` (the TS `refresh`).
+/// Throttled to once per window, like the TS timer: a batch inside the window
+/// keeps the shown rate, so a background stream cannot move the cell per delta.
+fn refresh(state: &State, host: &dyn abi::Host) {
+    let now = now_ms(host);
+    if state.refreshed_at.get().is_some_and(|at| now - at < WINDOW_MS) {
+        return;
+    }
+    state.refreshed_at.set(Some(now));
     let rate = state.meter.borrow_mut().rate(now).round() as i64;
     state.shown.set(rate.max(0));
 }
@@ -174,8 +198,11 @@ fn reasoning_of(event: &SessionReasoningDelta) -> (String, String, &str) {
     (event.data.session_id.0.clone(), event.data.assistant_message_id.0.clone(), event.data.delta.as_str())
 }
 
-fn now_ms() -> i64 {
-    opencode_util::time::now_ms()
+fn now_ms(host: &dyn abi::Host) -> i64 {
+    // The host clock the tests advance, read through the setting the host answers
+    // with its current time; the meter only needs differences. Without an answer
+    // (a host without the setting) the rate stays frozen instead of ticking.
+    host.setting("session.now").and_then(|value| value.as_i64()).unwrap_or(0)
 }
 
 #[cfg(test)]

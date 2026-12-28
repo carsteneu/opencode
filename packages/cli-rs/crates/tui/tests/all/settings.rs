@@ -73,6 +73,21 @@ fn settings_table_matches_the_typescript_table() {
         .collect();
     let expected = expected.as_array().unwrap();
     for (actual, expected) in actual.iter().zip(expected) {
+        // Documented deviation (X06-quiet-transcript.md): the Rust default is Low
+        // (Quiet), because each verbosity level is shifted one step. The settings
+        // dialog row therefore defaults to "low" where TypeScript defaults to
+        // "medium"; every other field must still match exactly.
+        let shifted;
+        let expected = if actual["path"] == json!(["session", "verbosity"]) {
+            shifted = {
+                let mut value = expected.clone();
+                value["default"] = json!("low");
+                value
+            };
+            &shifted
+        } else {
+            expected
+        };
         assert!(opencode_local::jsonc::same(actual, expected), "Rust {actual}\nTypeScript {expected}");
     }
     assert_eq!(actual.len(), expected.len(), "SETTINGS has {} rows, TypeScript {}", actual.len(), expected.len());

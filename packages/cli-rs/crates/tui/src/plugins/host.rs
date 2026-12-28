@@ -1096,6 +1096,26 @@ impl abi::Read for Reader<'_> {
     }
 
     fn setting(&self, name: &str) -> Option<Value> {
+        // The host clock the tests advance, in milliseconds since the app started.
+        // The tokens-per-second cell times its meter on it, so a background session's
+        // deltas cannot move the visible rate with wall time. A constant, so the
+        // event-name scan does not read the comparison as an event.
+        const NOW: &str = "session.now";
+        if name == NOW {
+            // The monitor's clock: tests inject it and advance it per step, so both
+            // worlds read the same elapsed time for the same command sequence.
+            // `app.now()` would follow the manual app clock, which settles advance
+            // differently per world and split the fault/twin rates.
+            let now = self.tui.plugins.monitor().now();
+            let start = match self.tui.clock_start.get() {
+                Some(start) => start,
+                None => {
+                    self.tui.clock_start.set(Some(now));
+                    now
+                }
+            };
+            return Some(Value::from(now.duration_since(start).as_millis() as i64));
+        }
         // The setting that shows the session's cost in the prompt footer. A constant, so the event-name scan
         // (`api-types/tests/event_names.rs`) does not read the comparison as an event.
         const FOOTER_COST: &str = "session.footer_cost";

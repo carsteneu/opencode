@@ -142,8 +142,15 @@ fn a_session_footer_has_no_directory_to_click() {
     let started = support::event("ses_a", "session.execution.started", 1, json!({ "sessionID": "ses_a" }));
     for running in [false, true] {
         h.tui.data.apply(running.then(|| started.clone()));
-        let (_, (_, y)) = (h.wait_for("commands"), h.find("commands"));
-        for x in 2..78 {
+        let (screen, (_, y)) = (h.wait_for("commands"), h.find("commands"));
+        // The notes save button is a real clickable control in this row; the directory
+        // check covers the rest of the footer, not its span.
+        let line = screen.lines().find(|line| line.contains("commands")).unwrap();
+        let save = line.find("⤓ save for later").map(|at| line[..at].chars().count());
+        for x in 2..78u16 {
+            if save.is_some_and(|start| usize::from(x) >= start.saturating_sub(1) && usize::from(x) < start + 17) {
+                continue;
+            }
             h.app.click(0, 10); // Parts the clicks on neighbours, or they are a double click.
             h.app.click(x, y);
             assert!(!h.tui.dialogs.is_open(), "column {x}");

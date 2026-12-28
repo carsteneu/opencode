@@ -624,7 +624,14 @@ pub(crate) fn linked(id: impl Into<String>, run: LinkedSetup, external: bool) ->
         if !api.deltas().is_empty() {
             let (runs, scope) = (api.deltas().to_vec(), scope.clone());
             let subscription = setup.host().on_deltas(Rc::new(move |events| {
-                scope.run("on-deltas", |host| runs.iter().for_each(|run| run(host, events)));
+                // `run`, as every other handler: it invalidates the activation after the
+                // batch, so a surface that shows delta-derived state re-renders. The whole
+                // call runs as a timer tick (`budget` reads `TICKING` after it), so the
+                // monitor closes its frame idle instead of at the next paint, or every
+                // batch that opens a frame schedules a paint for work nobody shows.
+                ticking(true, || {
+                    scope.run("on-deltas", |host| runs.iter().for_each(|run| run(host, events)));
+                });
             }));
             revoked.borrow_mut().extend(subscription);
         }

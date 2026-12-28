@@ -84,3 +84,7 @@ every transcript checkpoint still compares against TypeScript's cells.
 At Low, a reply that ran many calls, or that its agents woke more than once, used about half its height for count
 rows, launch and completion rows, and a footer per message. Quiet keeps the conversation readable and leaves the
 work one key away. Built behind `quiet-transcript` while the design settled, graduated since.
+
+The Settings dialog row for `session.verbosity` consequently defaults to `low` in
+Rust where TypeScript defaults to `medium`; `settings_table_matches_the_typescript_table`
+expects that one documented default difference and compares every other field exactly.

@@ -72,6 +72,12 @@ struct State {
     pending: RefCell<HashMap<RequestId, (String, String)>>,
     /// The last completed-assistant signature the answer capture ran for, per session.
     captured_at: RefCell<HashMap<String, String>>,
+    /// Whether the save-for-later cell was last drawn visible, with the palette
+    /// it drew in; an unchanged cell keeps its tree instead of repainting it on
+    /// every sync (which would steal the frame a Quiet toggle's line pin
+    /// settles in). A palette change always redraws: a kept tree stays painted
+    /// in the theme it was built in.
+    save_shown: RefCell<Option<(bool, opencode_plugin::abi::v2::Palette)>>,
 }
 
 fn setup(setup: &mut abi::Setup) -> Result<(), String> {
@@ -224,19 +230,32 @@ fn setup(setup: &mut abi::Setup) -> Result<(), String> {
     setup.surface(surface);
 
     // The composer's other exit: park the typed prompt as a note instead of sending it. The
-    // button stays visible whether or not the field has text.
-    setup.surface(Surface::new("notes-save", Place::Slot(Placement::append(slot::PROMPT_FOOTER)), |cx| {
-        let changed = &cx.input.changed;
-        if !(changed.all || changed.local) {
-            return kept("notes-save");
-        }
-        let button = Node::text([Span::new("⤓ save for later").fg("text.base").bold()])
-            .wrap(Wrap::None)
-            .layout(Layout::default().shrink(false))
-            .padding(1, 0)
-            .on_click(Click::command(SAVE_FOR_LATER));
-        Node::row(vec![button]).with_id("notes-save")
-    }));
+    // button stays visible whether or not the field has text, until the terminal is too
+    // narrow for the footer hints (44 columns, as in TS `promptFooterLayout`).
+    let save_state = state.clone();
+    setup.surface(
+        Surface::new("notes-save", Place::Slot(Placement::append(slot::PROMPT_FOOTER)), move |cx| {
+            let changed = &cx.input.changed;
+            if !(changed.all || changed.local) {
+                return kept("notes-save");
+            }
+            let shown = (cx.read.info().size.0 >= 44, cx.input.palette.clone());
+            if !cx.input.full && !changed.all && save_state.save_shown.borrow().as_ref() == Some(&shown) {
+                return kept("notes-save");
+            }
+            *save_state.save_shown.borrow_mut() = Some(shown.clone());
+            if !shown.0 {
+                return hidden("notes-save");
+            }
+            let button = Node::text([Span::new("⤓ save for later").fg("text.base").bold()])
+                .wrap(Wrap::None)
+                .layout(Layout::default().shrink(false))
+                .padding(1, 0)
+                .on_click(Click::command(SAVE_FOR_LATER));
+            Node::row(vec![button]).with_id("notes-save")
+        })
+        .palette(),
+    );
 
     // Answers are captured whether or not the block is on screen: a completed turn may answer a
     // sent note while the sidebar is closed.

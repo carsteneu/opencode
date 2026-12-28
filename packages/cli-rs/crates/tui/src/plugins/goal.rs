@@ -225,7 +225,7 @@ fn color(goal: &Goal) -> &'static str {
     }
 }
 
-fn label(goal: &Goal) -> &'static str {
+pub(crate) fn label(goal: &Goal) -> &'static str {
     match goal.status {
         Status::Paused => "goal paused",
         Status::Complete => "goal met",

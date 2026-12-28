@@ -453,9 +453,10 @@ impl Data {
         result
     }
 
-    /// Applies one batch of events under one flush. A delta that came as JSON, and that no listener wants, applies
+    /// Applies one batch of events under one flush. A delta that came as JSON applies
     /// borrowed from it, adjacent deltas of one part joined first, as the connection's batches join
-    /// decoded ones; the rest apply decoded. Then each streaming delta goes to the [`DeltaListening`]s, and each event of
+    /// decoded ones; the rest apply decoded. Then each streaming delta goes owned to the
+    /// [`DeltaListening`]s (decoded from its JSON only for delivery), and each event of
     /// a listened type to [`Data::take_signals`], moved out of the batch.
     pub fn apply<P: Into<Payload>>(&self, batch: impl IntoIterator<Item = P>) {
         self.apply_payloads(&mut batch.into_iter().map(Into::into).collect::<Vec<_>>());
@@ -467,10 +468,7 @@ impl Data {
         self.write_effects(|store, effects| {
             let mut at = 0;
             while at < batch.len() {
-                // A delta listener wants the owned events.
-                if let Kind::Hot(hot, _) = batch[at].0
-                    && self.inner.deltas.cursors.borrow().is_empty()
-                {
+                if let Kind::Hot(hot, _) = batch[at].0 {
                     let run = batch[at..].iter().take_while(|next| matches!(next.0, Kind::Hot(next, _) if next == hot));
                     let end = at + run.count();
                     store.state.apply_borrowed(hot, &batch[at..end], &mut text);
@@ -485,7 +483,19 @@ impl Data {
         });
         self.inner.joined.set(text);
         let mut told = false;
-        for Payload(kind, _) in batch.drain(..) {
+        for mut payload in batch.drain(..) {
+            if let Kind::Hot(_, _) = payload.0 {
+                // Delivery only: decode an owned copy for the listeners; the borrowed
+                // application above already changed the state, so this must not tell
+                // the consumer again (a background delta would repaint per batch).
+                if let Some(event) = payload.event().cloned()
+                    && Delta::of(&event).is_some()
+                {
+                    self.inner.deltas.keep(event);
+                }
+                continue;
+            }
+            let Payload(kind, _) = payload;
             let Kind::Event(event) = kind else { continue };
             if Delta::of(&event).is_some() {
                 // A delta of a session whose messages are not loaded changes nothing, and is kept all the same.

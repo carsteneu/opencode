@@ -485,6 +485,10 @@ fn ctrl_c_clears_then_exits_and_long_prompts_go_to_history() {
     let history = setup.wait_history(1);
     assert!(history.contains("a prompt long enough to keep"), "{history}");
     assert!(!history.contains("short"), "{history}");
+    // The second fork guard press on the empty prompt quits (the bare key
+    // press arms first, as the TS fork's two-press guard does).
+    setup.app.press("ctrl+c");
+    assert!(!setup.app.app().is_quitting());
     setup.app.press("ctrl+c");
     assert!(setup.app.app().is_quitting());
 }
@@ -508,7 +512,7 @@ fn drafts_survive_route_changes() {
 
 #[test]
 fn escape_twice_interrupts_a_running_session() {
-    let setup = Setup::new(session_route());
+    let setup = Setup::serving(session_route(), Vec::new(), 100);
     setup.ready();
     setup.tui.data.set_status(&SessionID("ses_a".into()), opencode_store::SessionStatus::Running);
     setup.wait_for("esc interrupt");

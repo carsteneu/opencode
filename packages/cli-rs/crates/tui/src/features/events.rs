@@ -155,7 +155,6 @@ pub fn deltas(tui: &Tui) {
             });
         }
     }));
-    tui.app.request_redraw();
 }
 
 pub fn sync(tui: &Tui, changes: &Changes) {

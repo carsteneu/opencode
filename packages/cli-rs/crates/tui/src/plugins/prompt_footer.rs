@@ -382,7 +382,13 @@ fn view(model: &Model, session: &str) -> Node {
         .map(|(label, _)| 2 + string_width(label))
         .or_else(|| model.status_label.as_ref().map(|label| 2 + string_width(label)))
         .unwrap_or(0);
-    let budget = room(model.width).saturating_sub(if live_width > 0 { live_width + 2 } else { 0 });
+    // The goal keeps its cells before the hints get any: at 40 columns the row cannot
+    // hold ◎ goal, both hints and the two append cells, so the hints yield (as in TS,
+    // where they vanish below 44) instead of squeezing the goal to `◎ go`.
+    let goal_width = model.goal.as_ref().map_or(0, |goal| 2 + string_width(super::goal::label(goal)));
+    let budget = room(model.width)
+        .saturating_sub(if live_width > 0 { live_width + 2 } else { 0 })
+        .saturating_sub(if goal_width > 0 { goal_width + 2 } else { 0 });
     let hint_fits = commands.is_some() && hint_width <= budget;
     let usage_room = if hint_fits { budget.saturating_sub(hint_width + 2) } else { budget };
     let numbers = model.usage.map_or_else(Vec::new, |snapshot| {

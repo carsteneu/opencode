@@ -78,6 +78,8 @@ pub struct Tui {
     /// two-press guard, as an `Instant`; `None` while disarmed. `/exit` and the palette
     /// choice leave at once (`app.quit`); only the key is guarded, as in the TS fork.
     pub(crate) exit_armed_at: Cell<Option<std::time::Instant>>,
+    /// The app clock's first reading, anchoring `session.now` (see `Reader::setting`).
+    pub(crate) clock_start: Cell<Option<std::time::Instant>>,
     /// The custom-theme scans asked for so far; only the last one's result applies ([`discover_themes`]).
     theme_scans: Cell<u64>,
     /// The selected theme's name as the plugins last heard of it.
@@ -696,6 +698,7 @@ pub fn mount_with(app: &App, deps: Deps, args: Args) -> Rc<Tui> {
         resume: Default::default(),
         foreground: Default::default(),
         exit_armed_at: Cell::new(None),
+        clock_start: Cell::new(None),
         theme_scans: Cell::new(0),
         theme_selected: RefCell::default(),
         session_links: Default::default(),

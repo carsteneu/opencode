@@ -54,7 +54,7 @@ fn run(tui: &Tui, prompt: &Rc<Inner>, delivery: SessionInboxDelivery) -> bool {
         return false;
     }
     if exit {
-        tui.keymap.dispatch("app.exit", None);
+        tui.keymap.dispatch("app.quit", None);
         return true;
     }
     if let Some((id, input)) = slash {

@@ -179,6 +179,7 @@ impl Sidebar {
         let restyled = inner.slots.borrow().iter().filter(|slot| !slot.restyle(tui)).count() == 0;
         if !restyled && inner.placed.get() != Place::Hidden {
             inner.slots.borrow_mut().clear();
+            inner.title_actions.clear();
             inner.content.clear();
             inner.footer.clear();
             *inner.slots.borrow_mut() = inner.mount_slots(tui);
@@ -302,6 +303,7 @@ impl Inner {
         }
         if place == Place::Hidden {
             self.slots.borrow_mut().clear();
+            self.title_actions.clear();
             self.content.clear();
             self.footer.clear();
         }

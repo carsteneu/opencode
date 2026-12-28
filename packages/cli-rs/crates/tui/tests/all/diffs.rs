@@ -623,6 +623,10 @@ fn ctrl_c_closes_one_level_of_the_viewer() {
         h.wait("ctrl+c did not go home", || *h.tui.route() == Route::Home);
         assert!(!h.app.app().is_quitting());
         if !rebound {
+            // The guarded exit key arms first on home (TS fork two-press guard); the
+            // second press quits.
+            h.keys(&["ctrl+c"]);
+            assert!(!h.app.app().is_quitting(), "ctrl+c on home arms app.exit's guard");
             h.keys(&["ctrl+c"]);
             assert!(h.app.app().is_quitting(), "ctrl+c on home is app.exit's");
         }
