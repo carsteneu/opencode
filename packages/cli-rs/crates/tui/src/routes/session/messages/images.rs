@@ -19,25 +19,29 @@ const VISIBLE: usize = 3;
 type Gallery = Rc<[(String, Option<String>)]>;
 
 pub struct Images {
-    /// The media tiles that replace the images under the `rich_media` flag (`SessionMedia`).
+    /// The media tiles shown under the `rich_media` flag (`SessionMedia`), above the band row.
     strip: Box<crate::media::tile::Strip>,
-    /// Whether the root holds the strip rather than images.
-    tiles: Cell<bool>,
     padding_left: u16,
     app: App,
     data: Data,
     tui: std::rc::Weak<crate::app::Tui>,
+    /// Column holding the tile strip and, below it, the markdown/attachment band row.
+    /// The two are siblings, as in TS (`TextPart` renders `SessionMedia` and `TextImages`
+    /// side by side), never substitutes for each other.
     root: View,
-    /// The images shown, and the terminal size they were laid out at.
+    band_root: View,
+    /// The band images shown, and the terminal size they were laid out at.
     rendered: RefCell<Option<(Gallery, (u16, u16))>>,
     /// Bytes read for `media:` refs, by URI, shared by the row's images.
     media: Rc<RefCell<HashMap<String, Vec<u8>>>>,
     texts: Rc<RefCell<Vec<Text>>>,
+    /// Whether the tile strip currently shows items (its visibility is not readable back).
+    strip_shown: Cell<bool>,
 }
 
 impl Images {
     pub fn new(cx: &Context<'_>, padding_left: u16) -> Self {
-        let root = View::new(cx.app)
+        let band_root = View::new(cx.app)
             .row()
             .shrink(0.0)
             .gap(1)
@@ -46,17 +50,27 @@ impl Images {
             .padding_edge(Edge::Right, 2)
             .padding_edge(Edge::Bottom, 1)
             .visible(false);
+        let strip = Box::new(crate::media::tile::Strip::new(cx.tui));
+        let root = View::new(cx.app)
+            .column()
+            .shrink(0.0)
+            .padding_edge(Edge::Left, padding_left)
+            .padding_edge(Edge::Right, 2)
+            .child(strip.root())
+            .child(&band_root)
+            .visible(false);
         Self {
-            strip: Box::new(crate::media::tile::Strip::new(cx.tui)),
-            tiles: Cell::new(false),
+            strip,
             padding_left,
             app: cx.app.clone(),
             data: cx.tui.data.clone(),
             tui: cx.tui.weak(),
             root,
+            band_root,
             rendered: RefCell::default(),
             media: Rc::default(),
             texts: Rc::default(),
+            strip_shown: Cell::new(false),
         }
     }
 
@@ -72,16 +86,12 @@ impl Images {
     }
 
     /// `SessionMedia`: the session's media `items` in tiles. A tile opens the viewer over the whole session's gallery
-    /// at that item, while the transcript shows media.
+    /// at that item, while the transcript shows media. The strip is the band row's sibling, not its
+    /// replacement: markdown images still render below it when `rich_media` is on.
     pub fn update_media(&self, cx: &Context<'_>, items: Vec<crate::media::model::MediaItem>) {
-        if !self.tiles.replace(true) {
-            self.root.clear();
-            self.texts.borrow_mut().clear();
-            self.rendered.take();
-            self.root.add(self.strip.root());
-        }
         let items = if cx.image_preview { items } else { Vec::new() };
-        self.root.visible(!items.is_empty());
+        self.strip_shown.set(!items.is_empty());
+        self.sync_root();
         let (_, rows) = cx.app.size();
         let height = (rows / 4).clamp(4, 8);
         // The left border of a user message takes one more cell.
@@ -93,12 +103,10 @@ impl Images {
             height,
             Rc::new(move |tui, index| crate::media::open_gallery(tui, &session, shown.get(index))),
         );
+        self.sync_root();
     }
 
     pub fn update(&self, cx: &Context<'_>, uris: Vec<String>) {
-        if self.tiles.replace(false) {
-            self.root.clear();
-        }
         let uris = if cx.image_preview { uris } else { Vec::new() };
         let (cols, rows) = cx.app.size();
         // Three cells side by side (the row this code always had); each cell's
@@ -113,9 +121,9 @@ impl Images {
         if self.rendered.borrow().as_ref().is_some_and(same) {
             return;
         }
-        self.root.clear();
+        self.band_root.clear();
         self.texts.borrow_mut().clear();
-        self.root.visible(!uris.is_empty());
+        self.band_root.visible(!uris.is_empty());
         // The row's one copy of its images, which every cell's click shares; the viewer copies it when one opens it.
         let images: Gallery = uris.into_iter().map(|uri| (uri, None)).collect();
         for (index, (uri, _)) in images.iter().take(VISIBLE).enumerate() {
@@ -150,11 +158,11 @@ impl Images {
                     crate::dialogs::image_preview::show(&tui, images.to_vec(), index);
                 }
             });
-            self.root.add(&cell);
+            self.band_root.add(&cell);
         }
         if images.len() > VISIBLE {
             let more = Text::new(&self.app, format!("+{} more", images.len() - VISIBLE)).wrap(WrapMode::None);
-            self.root.add(
+            self.band_root.add(
                 &View::new(&self.app)
                     .width(8)
                     .height(height)
@@ -166,6 +174,13 @@ impl Images {
             self.texts.borrow_mut().push(more);
         }
         *self.rendered.borrow_mut() = Some((images, (cols, rows)));
+        self.sync_root();
+    }
+
+    /// The column is visible exactly when one of its two rows is.
+    fn sync_root(&self) {
+        let band_shown = self.rendered.borrow().as_ref().is_some_and(|(images, _)| !images.is_empty());
+        self.root.visible(self.strip_shown.get() || band_shown);
     }
 
     /// Puts the image, or `No preview` when it cannot load, into `cell`.

@@ -169,7 +169,6 @@ impl TextPart {
         };
         if cx.rich_media {
             self.images.update_media(cx, items);
-            return;
         }
         let sources = self.markdown_sources(cx, message, part);
         let uris: Vec<String> = sources.into_iter().map(|image| image.source).collect();
