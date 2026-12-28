@@ -18,24 +18,44 @@ extracted behind `completed + image_preview`: the native parser now reports
 each prose/table cell's link spans with its inline source, a link counts as
 an image only when its source holds `![alt](href)`, sources are validated
 (`validSessionImageUri` including the public-IP guards, `localImagePath`,
-directory resolution), deduplicated and bounded at 24, and shown through the
-plain band row — or as rich-media tiles when that flag is on. What is still
-not ported:
+directory resolution), deduplicated and bounded at 24. Media tiles
+(`SessionMedia`) and markdown bands (`TextImages`) render as siblings, as in
+TS, never as substitutes.
 
-- The remote fetch itself: validated HTTPS sources are extracted but not yet
-  loaded over the network (the TS preview cache with refcounted acquire/
-  release, redirect and SSRF-checked download does not exist here), so a
-  remote markdown image currently has no bytes to draw.
-- Local-file and stored-`media:` loading for markdown sources (only inline
-  `data:` sources decode today), and the visibility residency that drops
-  off-screen previews.
-- The save-image flow from the preview dialog (directory prompt + unique
-  publish); the fork's filename sanitization and extension sniffing are not
-  in the Rust client.
+The loading itself is ported: local files are bounded at 16 MiB and sniffed,
+stored `media:` refs read through the client and must sniff as images, HTTPS
+fetches pin DNS to public addresses only (every resolved address must be
+public), cap the body at 16 MiB while streaming, allowlist the content type
+with identity encoding, and sniff the body — all through the transport's
+`client_builder`/`fetch` so redirects resolve via `js::join_url` and respect
+the 8192-char URI / 15 s timeout / 3-hop budgets. Bytes land in the row's
+preview cache, released when the row clears.
 
-Reason: these need transcript-row and media-viewer wiring beyond the plugin
-ABI (markdown source extraction is a host concern in the Rust client, and the
-viewer is native code, not a plugin surface). Porting them belongs with the
-media workstream, not the fork-feature plugin port. The guardrails that do
-exist in TS (pixel budget, byte caps) are noted here so a future port does
-not reintroduce unbounded decodes.
+The save flow is ported: the preview dialog's `s` command (modal priority 1,
+so it beats a global `s`) opens a busy directory prompt defaulting to
+`~/Downloads`; `~` and relative paths resolve against home/cwd (an emptied
+field is an error, never the process cwd); the filename is generated from the
+sniffed bytes (declared MIME first, subtype hint, then sniff) with the label
+scrubbed of separators/controls/bidi, capped at 60, Windows device names
+prefixed; the directory is created 0o700 and published uniquely with
+`wx`/0o600 (`-2`, `-3`, … on collision). Success and failure surface as
+toasts, as in TS.
+
+What still differs:
+
+- Visibility residency: TS drops a preview's bytes and aborts its request
+  when its last consumer scrolls away (`acquireImagePreview` refcounting).
+  The Rust row holds bytes until the row itself is cleared; a tall transcript
+  therefore retains more than TS does, but never loads more than it shows.
+- The image heuristic is a source containment check (`![alt](href)` literal
+  in the block source), not TS's lexer: formatted alt text, title attributes,
+  reference-style and angle-bracket hrefs are missed, and a code span holding
+  the literal in the same block can promote a plain link (all validation and
+  budgets still apply, and the URI is already in the message text).
+- `data:` sources the probe cannot measure (unknown container) still show
+  `No preview` rather than handing bytes to the decoder, as before.
+
+Reason: residency needs scroll-driven acquire/release wiring in the
+transcript rows; the heuristic gap is the native parser's span model (link
+spans carry URLs but no image flag). Both are documented here so a future
+port does not silently reintroduce unbounded decodes or drop the SSRF guards.
