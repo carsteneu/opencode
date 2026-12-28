@@ -31,6 +31,7 @@ unicode-segmentation.workspace = true
 unicode-width.workspace = true
 url.workspace = true
 rand.workspace = true
+reqwest.workspace = true
 
 # Pins the thread that reads a video's still (`media/stills.rs`).
 [target.'cfg(target_os = "linux")'.dependencies]

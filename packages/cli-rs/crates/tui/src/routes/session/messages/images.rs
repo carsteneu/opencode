@@ -32,8 +32,9 @@ pub struct Images {
     band_root: View,
     /// The band images shown, and the terminal size they were laid out at.
     rendered: RefCell<Option<(Gallery, (u16, u16))>>,
-    /// Bytes read for `media:` refs, by URI, shared by the row's images.
-    media: Rc<RefCell<HashMap<String, Vec<u8>>>>,
+    /// Bytes the preview cache holds for this row's sources (`acquireImagePreview`),
+    /// released wholesale when the row is cleared.
+    previews: Rc<RefCell<HashMap<String, Vec<u8>>>>,
     texts: Rc<RefCell<Vec<Text>>>,
     /// Whether the tile strip currently shows items (its visibility is not readable back).
     strip_shown: Cell<bool>,
@@ -68,7 +69,7 @@ impl Images {
             root,
             band_root,
             rendered: RefCell::default(),
-            media: Rc::default(),
+            previews: Rc::default(),
             texts: Rc::default(),
             strip_shown: Cell::new(false),
         }
@@ -123,6 +124,7 @@ impl Images {
         }
         self.band_root.clear();
         self.texts.borrow_mut().clear();
+        self.previews.borrow_mut().clear();
         self.band_root.visible(!uris.is_empty());
         // The row's one copy of its images, which every cell's click shares; the viewer copies it when one opens it.
         let images: Gallery = uris.into_iter().map(|uri| (uri, None)).collect();
@@ -184,26 +186,56 @@ impl Images {
     }
 
     /// Puts the image, or `No preview` when it cannot load, into `cell`.
+    /// Every source resolves through the one preview cache (`acquireImagePreview`):
+    /// a source is loaded at most once while it stays in the row, and the bytes
+    /// are released with the row when the row is cleared.
     fn show(&self, cell: &View, uri: &str, rows_total: u16, max_band: u16) {
+        if is_session_data_image_uri(uri) {
+            place(&self.app, cell, data_uri(uri).as_deref(), &self.texts, uri, rows_total, max_band);
+            return;
+        }
+        if let Some(bytes) = self.previews.borrow().get(uri) {
+            place(&self.app, cell, Some(bytes), &self.texts, uri, rows_total, max_band);
+            return;
+        }
         if let Some(hash) = media_hash(uri) {
-            if let Some(bytes) = self.media.borrow().get(uri) {
-                place(&self.app, cell, Some(bytes), &self.texts, uri, rows_total, max_band);
-                return;
-            }
             let client = self.data.client().clone();
             let input = ExperimentalMediaGetInput { hash: MediaHash(hash.to_owned()) };
-            let (cell, media, uri, app) = (cell.clone(), self.media.clone(), uri.to_owned(), self.app.clone());
+            let (cell, previews, uri, app) = (cell.clone(), self.previews.clone(), uri.to_owned(), self.app.clone());
             let texts = self.texts.clone();
             self.app.spawn(async move { client.experimental_media_get(&input).await }, move |_, result| {
-                let bytes = result.ok().map(|bytes| bytes.to_vec());
+                let bytes = result.ok().map(|bytes| bytes.to_vec()).filter(|bytes| sniff_image_mime(bytes).is_some());
                 place(&app, &cell, bytes.as_deref(), &texts, &uri, rows_total, max_band);
                 if let Some(bytes) = bytes {
-                    media.borrow_mut().insert(uri, bytes);
+                    previews.borrow_mut().insert(uri, bytes);
                 }
             });
             return;
         }
-        place(&self.app, cell, data_uri(uri).as_deref(), &self.texts, uri, rows_total, max_band);
+        if valid_session_image_uri(uri).is_some() {
+            let url = opencode_api::js::parse_url(uri);
+            let (cell, previews, uri, app) = (cell.clone(), self.previews.clone(), uri.to_owned(), self.app.clone());
+            let texts = self.texts.clone();
+            self.app.spawn(
+                async move {
+                    match url {
+                        Ok(url) => load_remote_image(&url).await,
+                        Err(_) => None,
+                    }
+                },
+                move |_, loaded| {
+                    let bytes = loaded.map(|image| image.bytes);
+                    place(&app, &cell, bytes.as_deref(), &texts, &uri, rows_total, max_band);
+                    if let Some(bytes) = bytes {
+                        previews.borrow_mut().insert(uri, bytes);
+                    }
+                },
+            );
+            return;
+        }
+        // A local file: bounded and sniffed like the TS `localImageDataUri`.
+        let bytes = local_image_data_uri(uri).and_then(|data| data_uri(&data));
+        place(&self.app, cell, bytes.as_deref(), &self.texts, uri, rows_total, max_band);
     }
 }
 
@@ -720,6 +752,169 @@ where
     images
 }
 
+/// A preview is refused above this size instead of being read into memory (`MAX_LOCAL_IMAGE_BYTES`).
+pub const MAX_LOCAL_IMAGE_BYTES: usize = 16 * 1024 * 1024;
+/// Remote bodies are refused above this many bytes (`maxRemoteImageBytes`).
+pub const MAX_REMOTE_IMAGE_BYTES: usize = 16 * 1024 * 1024;
+/// Redirect hops an image fetch follows (`maxRedirects` in the TS loader).
+pub const MAX_IMAGE_REDIRECTS: usize = 3;
+/// The whole remote fetch budget (`requestTimeout` in the TS loader).
+pub const IMAGE_REQUEST_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(15);
+
+const PNG_MAGIC: [u8; 8] = [0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a];
+
+/// The container the bytes actually are (`sniffImageMime`): only formats the
+/// preview can decode are reported, so a text file named `.png` is refused.
+pub fn sniff_image_mime(bytes: &[u8]) -> Option<&'static str> {
+    if bytes.len() >= PNG_MAGIC.len() && bytes[..PNG_MAGIC.len()] == PNG_MAGIC {
+        return Some("image/png");
+    }
+    if bytes.len() >= 3 && bytes[0] == 0xff && bytes[1] == 0xd8 && bytes[2] == 0xff {
+        return Some("image/jpeg");
+    }
+    if bytes.len() >= 4 && bytes[..4] == *b"GIF8" {
+        return Some("image/gif");
+    }
+    if bytes.len() >= 12 && &bytes[..4] == b"RIFF" && &bytes[8..12] == b"WEBP" {
+        return Some("image/webp");
+    }
+    None
+}
+
+/// A local file as a `data:` URL (`localImageDataUri`): bounded, sniffed, and
+/// re-checked on the bytes actually read.
+pub fn local_image_data_uri(path: &str) -> Option<String> {
+    let metadata = std::fs::metadata(path).ok()?;
+    if !metadata.is_file() || metadata.len() == 0 || metadata.len() > MAX_LOCAL_IMAGE_BYTES as u64 {
+        return None;
+    }
+    let bytes = std::fs::read(path).ok()?;
+    if bytes.len() > MAX_LOCAL_IMAGE_BYTES {
+        return None;
+    }
+    let mime = sniff_image_mime(&bytes)?;
+    Some(format!("data:{mime};base64,{}", encode_bytes(&bytes)))
+}
+
+fn encode_bytes(bytes: &[u8]) -> String {
+    use base64::Engine;
+    base64::engine::general_purpose::STANDARD.encode(bytes)
+}
+
+/// The address to connect to, or nothing when any resolved address is not
+/// public (`publicImageAddress`): a host answering with both a public and a
+/// private address must not be reachable through the private one.
+pub fn public_image_address(addresses: &[std::net::SocketAddr]) -> Option<std::net::SocketAddr> {
+    if addresses.is_empty() || addresses.iter().any(|addr| !is_public_image_address(addr.ip())) {
+        return None;
+    }
+    addresses.first().copied()
+}
+
+/// The next hop of an image redirect (`imageRedirect`), or nothing when it
+/// must not be followed: budget spent, location unreadable, or the hop fails
+/// exactly the validation the first URL passed.
+pub fn image_redirect(location: Option<&str>, base: &url::Url, redirects: usize) -> Option<url::Url> {
+    if redirects >= MAX_IMAGE_REDIRECTS {
+        return None;
+    }
+    let value = location?;
+    if value.is_empty() {
+        return None;
+    }
+    let next = opencode_api::js::join_url(base, value).ok()?;
+    let uri = valid_session_image_uri(next.as_str())?;
+    if is_session_data_image_uri(&uri) {
+        return None;
+    }
+    Some(next)
+}
+
+/// One loaded preview: decoded bytes plus the sniffed MIME the bytes actually are.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct LoadedImage {
+    pub bytes: Vec<u8>,
+    pub mime: &'static str,
+}
+
+/// A validated remote image body (`loadRemoteImage`'s collect step): only 2xx,
+/// only an allowlisted type, only identity encoding, and the byte cap holds
+/// while streaming. The header is only a claim — the body is sniffed again.
+pub async fn load_remote_image(url: &url::Url) -> Option<LoadedImage> {
+    let host = url.host_str()?.trim_matches(|c| c == '[' || c == ']');
+    let port = url.port_or_known_default().unwrap_or(443);
+    let candidates = if let Ok(address) = host.parse::<std::net::IpAddr>() {
+        vec![std::net::SocketAddr::new(address, port)]
+    } else {
+        tokio::net::lookup_host((host, port)).await.ok()?.collect::<Vec<_>>()
+    };
+    let chosen = public_image_address(&candidates)?;
+    if candidates.is_empty() {
+        return None;
+    }
+    let pinned = os_socketaddr(chosen);
+    let client = opencode_api::transport::client_builder()
+        .resolve_to_addrs(host, &[pinned])
+        .timeout(IMAGE_REQUEST_TIMEOUT)
+        .connect_timeout(IMAGE_REQUEST_TIMEOUT)
+        .build()
+        .ok()?;
+    let mut response = opencode_api::transport::fetch(
+        client
+            .get(url.as_str())
+            .header("accept", "image/png,image/jpeg,image/webp,image/gif")
+            .header("accept-encoding", "identity")
+            .header("user-agent", "opencode-image-preview"),
+    )
+    .await
+    .ok()?;
+    let status = response.status().as_u16();
+    if !(200..300).contains(&status) {
+        return None;
+    }
+    let content_type = response
+        .headers()
+        .get(reqwest::header::CONTENT_TYPE)
+        .and_then(|value| value.to_str().ok())
+        .unwrap_or("")
+        .split(';')
+        .next()
+        .unwrap_or("")
+        .trim()
+        .to_ascii_lowercase();
+    if !matches!(content_type.as_str(), "image/png" | "image/jpeg" | "image/jpg" | "image/webp" | "image/gif") {
+        return None;
+    }
+    let encoding = response
+        .headers()
+        .get(reqwest::header::CONTENT_ENCODING)
+        .and_then(|value| value.to_str().ok())
+        .unwrap_or("")
+        .trim()
+        .to_ascii_lowercase();
+    if !encoding.is_empty() && encoding != "identity" {
+        return None;
+    }
+    if let Some(length) = response.content_length()
+        && length > MAX_REMOTE_IMAGE_BYTES as u64
+    {
+        return None;
+    }
+    let mut bytes = Vec::new();
+    while let Some(chunk) = response.chunk().await.ok()? {
+        if bytes.len() + chunk.len() > MAX_REMOTE_IMAGE_BYTES {
+            return None;
+        }
+        bytes.extend_from_slice(&chunk);
+    }
+    let mime = sniff_image_mime(&bytes)?;
+    Some(LoadedImage { bytes, mime })
+}
+
+fn os_socketaddr(address: std::net::SocketAddr) -> std::net::SocketAddr {
+    address
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -818,5 +1013,43 @@ mod tests {
         assert_eq!(sources[1].source, "/abs/b.png");
         assert_eq!(sources[1].label, "Image");
         assert_eq!(image_label("x".repeat(200).as_str()).chars().count(), 120);
+    }
+
+    #[test]
+    fn sniff_names_only_decodable_containers() {
+        assert_eq!(sniff_image_mime(b"\x89PNG\r\n\x1a\nxxxx"), Some("image/png"));
+        assert_eq!(sniff_image_mime(b"\xff\xd8\xff\xe0xxxx"), Some("image/jpeg"));
+        assert_eq!(sniff_image_mime(b"GIF89axxxx"), Some("image/gif"));
+        assert_eq!(sniff_image_mime(b"RIFF....WEBPxxxx"), Some("image/webp"));
+        assert_eq!(sniff_image_mime(b"not an image"), None);
+        assert_eq!(sniff_image_mime(b""), None);
+    }
+
+    #[test]
+    fn local_files_are_capped_and_must_sniff_as_images() {
+        let dir = std::env::temp_dir().join("opencode-image-loader-test");
+        std::fs::create_dir_all(&dir).unwrap();
+        let png = dir.join("one.png");
+        std::fs::write(&png, b"\x89PNG\r\n\x1a\npayload").unwrap();
+        let uri = local_image_data_uri(png.to_str().unwrap()).unwrap();
+        assert!(uri.starts_with("data:image/png;base64,"), "{uri}");
+        let text = dir.join("note.png");
+        std::fs::write(&text, b"hello text").unwrap();
+        assert_eq!(local_image_data_uri(text.to_str().unwrap()), None);
+        assert_eq!(local_image_data_uri("/nonexistent/image.png"), None);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn redirect_and_public_address_guards_match_the_reference() {
+        let base = opencode_api::js::parse_url("https://example.com/a.png").unwrap();
+        assert!(image_redirect(Some("https://cdn.example.com/b.png"), &base, 0).is_some());
+        assert_eq!(image_redirect(Some("http://cdn.example.com/b.png"), &base, 0), None);
+        assert_eq!(image_redirect(Some("https://cdn.example.com/b.png"), &base, 3), None);
+        assert_eq!(image_redirect(None, &base, 0), None);
+        let mixed = [std::net::SocketAddr::from(([1, 1, 1, 1], 443)), std::net::SocketAddr::from(([10, 0, 0, 1], 443))];
+        assert_eq!(public_image_address(&mixed), None);
+        let publics = [std::net::SocketAddr::from(([1, 1, 1, 1], 443))];
+        assert_eq!(public_image_address(&publics).map(|addr| addr.ip()), Some(std::net::IpAddr::from([1, 1, 1, 1])));
     }
 }
