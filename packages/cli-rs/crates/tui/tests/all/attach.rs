@@ -563,3 +563,31 @@ fn a_stash_made_while_the_stash_loads_is_kept() {
     assert!(merged, "the stash is {:?}", texts());
     setup.wait_stash_file(|file| file.lines().count() == 2 && file.contains("\"early\""));
 }
+
+#[test]
+fn the_image_preview_dialog_draws_a_local_file_and_a_data_uri() {
+    let png = base64::engine::general_purpose::STANDARD
+        .decode(
+            "iVBORw0KGgoAAAANSUhEUgAAAAgAAAAECAIAAAA8r+mnAAAAFUlEQVR42mO4Y2MDRzZRd+CIgXoSAKBcLGFZ7ECVAAAAAElFTkSuQmCC",
+        )
+        .unwrap();
+    let home = opencode_util::temp::tempdir().unwrap();
+    let path = home.path().join("shot.png");
+    std::fs::write(&path, &png).unwrap();
+    let setup = Setup::with(home, prompt_config(None, true), false);
+    let blocks = |screen: &str| screen.chars().filter(|c| *c == '█').count();
+    // A local file path, as a markdown image names it: the dialog resolves it like the transcript does.
+    opencode_tui::dialogs::image_preview::show(&setup.tui, vec![(path.to_string_lossy().into_owned(), None)], 0);
+    setup.wait_for("Image 1 of 1");
+    let painted = setup.app.wait_until(WAIT, || blocks(&setup.app.text()) > 100);
+    assert!(painted, "the dialog did not paint the local image:\n{}", setup.app.text());
+    setup.app.press("escape");
+    setup.wait_gone("Image 1 of 1");
+
+    // An inline `data:` image shows the same way.
+    let data = format!("data:image/png;base64,{}", base64::engine::general_purpose::STANDARD.encode(&png));
+    opencode_tui::dialogs::image_preview::show(&setup.tui, vec![(data, None)], 0);
+    setup.wait_for("Image 1 of 1");
+    let painted = setup.app.wait_until(WAIT, || blocks(&setup.app.text()) > 100);
+    assert!(painted, "the dialog did not paint the data image:\n{}", setup.app.text());
+}

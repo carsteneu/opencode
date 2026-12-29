@@ -1,6 +1,5 @@
 //! Full-size image preview with navigation between attachments.
 
-use opencode_api::generated::{ExperimentalMediaGetInput, MediaHash};
 use opencode_tui_ui::dialog::{DialogCx, DialogOptions, DialogSize, FooterAction, FooterProps, layout};
 use opencode_tui_ui::prompt::{Prompt, PromptProps, prompt};
 use opencode_tui_ui::prompt_input::attach::data_uri;
@@ -9,8 +8,8 @@ use opentui::widget::ImageView;
 
 use crate::prelude::*;
 use crate::routes::session::messages::images::{
-    decode_session_image, default_save_directory, media_hash, resolve_image_to_data_uri,
-    resolve_session_image_directory, save_session_image_bytes, session_image_filename,
+    decode_session_image, default_save_directory, resolve_image_to_data_uri, resolve_session_image_directory,
+    save_session_image_bytes, session_image_filename,
 };
 
 pub fn show(tui: &Tui, images: Vec<(String, Option<String>)>, initial: usize) {
@@ -148,19 +147,23 @@ impl Viewer {
         app.request_redraw();
     }
 
-    /// The image's bytes: a `data:` URI decodes in place, a `media:` ref is read once.
+    /// The image's bytes: a `data:` URI decodes in place; a `media:` ref, a remote image and a
+    /// local file resolve the way the transcript's preview does (`resolve_image_to_data_uri`).
     fn bytes(self: &Rc<Self>, tui: &Tui, uri: &str) -> Load {
-        let Some(hash) = media_hash(uri) else { return data_uri(uri).map_or(Load::Failed, Load::Ready) };
+        if let Some(bytes) = data_uri(uri) {
+            return Load::Ready(bytes);
+        }
         if let Some(cached) = self.media.borrow().get(uri) {
             return cached.clone().map_or(Load::Failed, Load::Ready);
         }
         let client = tui.data.client().clone();
-        let input = ExperimentalMediaGetInput { hash: MediaHash(hash.to_owned()) };
-        let (weak, uri) = (Rc::downgrade(self), uri.to_owned());
+        let (weak, key) = (Rc::downgrade(self), uri.to_owned());
+        let source = uri.to_owned();
         tui.app.spawn(
-            async move { client.experimental_media_get(&input).await },
+            async move { resolve_image_to_data_uri(&source, &client).await },
             bind!(weak, |viewer, _, result| {
-                viewer.media.borrow_mut().insert(uri, result.ok().map(|bytes| bytes.to_vec()));
+                let bytes = result.and_then(|data| decode_session_image(&data));
+                viewer.media.borrow_mut().insert(key, bytes);
                 viewer.draw();
             }),
         );
