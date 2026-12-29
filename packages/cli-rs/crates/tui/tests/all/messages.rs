@@ -820,17 +820,22 @@ fn a_click_on_the_background_hint_needs_the_release_on_the_hint() {
 }
 
 #[test]
-fn image_previews_show_three_and_count_the_rest() {
+fn image_previews_fill_the_row_and_show_every_attachment() {
     let png = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8DwHwAFBQIAX8jx0gAAAABJRU5ErkJggg==";
     let image = |name: &str, data: &str| json!({ "data": data, "mime": "image/png", "name": name, "source": { "type": "inline" } });
     let mut message = user("msg_1", 1000, "Look at these");
     message["files"] =
         json!([image("a.png", png), image("b.png", "bm90IGFuIGltYWdl"), image("c.png", png), image("d.png", png),]);
     let on = Info { session: Some(Session { image_preview: Some(true), ..Session::default() }), ..Info::default() };
-    let h = open(24, session(json!({})), vec![message.clone()], Vec::new(), on);
-    let screen = h.wait_for("+1 more");
-    assert!(screen.contains("No preview"), "{screen}");
-    in_order(&screen, &["No preview", "+1 more", "Look at these"]);
+    // Tall enough for all four bands: a 1x1 image spans the full 71-column row, which is 36 rows at cell aspect 2.
+    let h = open(200, session(json!({})), vec![message.clone()], Vec::new(), on);
+    let screen = h.wait_for("No preview");
+    // Every attachment has its own full-width line; none is capped or counted down.
+    assert!(!screen.contains("more"), "{screen}");
+    let widest = screen.lines().map(|line| line.chars().filter(|c| *c == '█').count()).max().unwrap_or(0);
+    assert_eq!(widest, 71, "a preview spans the row less its border and padding:\n{screen}");
+    in_order(&screen, &["No preview", "Look at these"]);
+    assert!(screen.contains("file  a.png"), "{screen}");
 
     // Off by default: only the chips.
     let h = open(24, session(json!({})), vec![message], Vec::new(), Info::default());
@@ -847,17 +852,19 @@ fn markdown_images_in_a_completed_reply_show_their_previews() {
     done["time"]["completed"] = json!(2100);
     let messages = vec![user("msg_1", 1000, "Show the chart"), done];
     let on = Info { session: Some(Session { image_preview: Some(true), ..Session::default() }), ..Info::default() };
-    let h = open(30, session(json!({})), messages, Vec::new(), on.clone());
+    // Tall enough for the prose and the full-width band stack under it (a 1x1 image is 36 rows at 71 columns).
+    let h = open(100, session(json!({})), messages, Vec::new(), on.clone());
     // The band row paints the 1x1 image as blocks; without extraction the text alone shows alt text.
     let screen = h.wait_for("Here is the chart.");
     assert!(screen.contains("██"), "markdown image preview missing:\n{screen}");
     assert!(!screen.contains("No preview"), "{screen}");
+    in_order(&screen, &["Here is the chart.", "██"]);
 
     // Still streaming: no extraction, so no preview cell at all.
     let texts = format!("Here is the chart.\n\n![chart](data:image/png;base64,{png})");
     let live = assistant("msg_2", 2000, json!([{ "type": "text", "id": "txt_1", "text": texts }]));
     let messages = vec![user("msg_1", 1000, "Show the chart"), live];
-    let h = open(30, session(json!({})), messages, Vec::new(), on);
+    let h = open(100, session(json!({})), messages, Vec::new(), on);
     let screen = h.wait_for("Here is the chart.");
     assert!(!screen.contains("██"), "streaming chart must not preview yet:\n{screen}");
 }
@@ -883,14 +890,15 @@ fn tool_result_images_are_dropped_while_previews_are_off_and_restored_when_turne
         })
     };
     assert_eq!(stored(), "data:image/png;base64,");
-    assert!(!h.app.text().contains("more"), "{}", h.app.text());
+    assert!(!h.app.text().contains("██"), "no preview while previews are off:\n{}", h.app.text());
 
     opencode_tui::dialogs::settings::update(&h.tui, |draft| {
         opencode_tui::dialogs::settings::set_path(draft, &["session", "image_preview"], json!(true))
     });
-    let screen = h.wait_for("+1 more");
+    let screen = h.wait_for("██");
     assert_eq!(stored(), uri);
     assert!(!screen.contains("No preview"), "{screen}");
+    assert!(!screen.contains("more"), "{screen}");
 }
 
 #[test]

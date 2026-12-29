@@ -13,14 +13,17 @@ use super::list::Context;
 
 use crate::prelude::*;
 
-const VISIBLE: usize = 3;
-
 /// Images by URI, for the viewer (which takes each with an optional caption).
 type Gallery = Rc<[(String, Option<String>)]>;
+
+/// The band images shown and the `(cols, rows, content)` key they were laid out at.
+type LaidOut = (Gallery, (u16, u16, u16));
 
 pub struct Images {
     /// The media tiles shown under the `rich_media` flag (`SessionMedia`), above the band row.
     strip: Box<crate::media::tile::Strip>,
+    /// The strip's box: `SessionMedia`'s own padding, hidden while the strip has items to show.
+    strip_box: View,
     padding_left: u16,
     app: App,
     data: Data,
@@ -30,8 +33,8 @@ pub struct Images {
     /// side by side), never substitutes for each other.
     root: View,
     band_root: View,
-    /// The band images shown, and the terminal size they were laid out at.
-    rendered: RefCell<Option<(Gallery, (u16, u16))>>,
+    /// The band images shown, and the terminal size and content width they were laid out at.
+    rendered: RefCell<Option<LaidOut>>,
     /// Bytes the preview cache holds for this row's sources (`acquireImagePreview`),
     /// released wholesale when the row is cleared.
     previews: Rc<RefCell<HashMap<String, Vec<u8>>>>,
@@ -40,10 +43,23 @@ pub struct Images {
     strip_shown: Cell<bool>,
 }
 
+/// The layout a preview row knows before any bytes arrive: the terminal rows, the transcript columns
+/// a preview spans (`ctx.width - 5`), the cell aspect, and the band cap.
+#[derive(Clone, Copy)]
+struct Layout {
+    rows: u16,
+    columns: u16,
+    aspect: f64,
+    max_band: u16,
+}
+
 impl Images {
     pub fn new(cx: &Context<'_>, padding_left: u16) -> Self {
+        // `SessionMedia` (the strip) and `TextImages` (the band row) are siblings in TS, each a box
+        // with its own padding: top 1, the row's left padding, right 2, bottom 1. The band box is a
+        // column of full-width previews.
         let band_root = View::new(cx.app)
-            .row()
+            .column()
             .shrink(0.0)
             .gap(1)
             .padding_edge(Edge::Top, 1)
@@ -52,16 +68,19 @@ impl Images {
             .padding_edge(Edge::Bottom, 1)
             .visible(false);
         let strip = Box::new(crate::media::tile::Strip::new(cx.tui));
-        let root = View::new(cx.app)
+        let strip_box = View::new(cx.app)
             .column()
             .shrink(0.0)
+            .padding_edge(Edge::Top, 1)
             .padding_edge(Edge::Left, padding_left)
             .padding_edge(Edge::Right, 2)
+            .padding_edge(Edge::Bottom, 1)
             .child(strip.root())
-            .child(&band_root)
             .visible(false);
+        let root = View::new(cx.app).column().shrink(0.0).child(&strip_box).child(&band_root).visible(false);
         Self {
             strip,
+            strip_box,
             padding_left,
             app: cx.app.clone(),
             data: cx.tui.data.clone(),
@@ -110,15 +129,16 @@ impl Images {
     pub fn update(&self, cx: &Context<'_>, uris: Vec<String>) {
         let uris = if cx.image_preview { uris } else { Vec::new() };
         let (cols, rows) = cx.app.size();
-        // Three cells side by side (the row this code always had); each cell's
-        // height follows the probed aspect at the cell width, split into bands
-        // under the renderer's paint cap so tall images stay visible.
-        let columns = cols.saturating_sub(5).max(1);
+        // Like TS `SessionImages`: every image is its own full-width box, one below the other, as
+        // tall as the transcript width and the probed aspect ask (`sessionImagePreviewHeight`),
+        // split into bands under the renderer's paint cap. The columns come off the transcript
+        // width the row is laid out in (`ctx.width - 5`).
+        let content = cx.content;
+        let columns = content.saturating_sub(5).max(1);
         let aspect = crate::media::Media::cell_aspect(cx.tui);
         let max_band = (rows.max(1) / 2).max(4);
-        let height = (rows / 4).clamp(4, 8);
-        let same =
-            |(shown, at): &(Gallery, (u16, u16))| *at == (cols, rows) && shown.iter().map(|(uri, _)| uri).eq(&uris);
+        let layout = Layout { rows, columns, aspect, max_band };
+        let same = |(shown, at): &LaidOut| *at == (cols, rows, content) && shown.iter().map(|(uri, _)| uri).eq(&uris);
         if self.rendered.borrow().as_ref().is_some_and(same) {
             return;
         }
@@ -128,28 +148,24 @@ impl Images {
         self.band_root.visible(!uris.is_empty());
         // The row's one copy of its images, which every cell's click shares; the viewer copies it when one opens it.
         let images: Gallery = uris.into_iter().map(|uri| (uri, None)).collect();
-        for (index, (uri, _)) in images.iter().take(VISIBLE).enumerate() {
+        for (index, (uri, _)) in images.iter().enumerate() {
             let probe = probe_data_image(uri);
             let size = match probe {
                 Probe::Measured { width, height } => Some((width, height)),
                 _ => None,
             };
-            let total = match size {
-                // A measured image keeps its aspect height; an unmeasured or
-                // undecodable one keeps the row's plain cell height, so its
-                // `No preview` sits where the `+N more` cell's text sits.
-                Some(_) => preview_height_aspect(rows, columns, size, aspect).clamp(4, height * 2),
-                None => height,
-            };
+            // An unmeasured source keeps the TS 16:9 default, so its row and its `No preview`
+            // sit where the preview would; once its bytes arrive `place` re-measures and corrects
+            // the height, as TS re-sizes when the preview resolves.
+            let total = preview_height_aspect(rows, columns, size, aspect);
             let cell = View::new(&self.app)
                 .column()
-                .width(height * 2)
+                .width(Length::Percent(100.0))
                 .height(total)
-                .basis(Length::Cells(f32::from(height * 2)))
-                .shrink(1.0)
+                .shrink(0.0)
                 .align_items(Align::Center)
                 .justify(Justify::Center);
-            self.show(&cell, uri, total, max_band);
+            self.show(&cell, uri, layout);
             let (tui, images) = (self.tui.clone(), images.clone());
             cell.mouse_pointer(MousePointer::POINTER).on_mouse(move |cx, event| {
                 if event.kind != MouseEventKind::Up(MouseButton::Left) {
@@ -162,26 +178,14 @@ impl Images {
             });
             self.band_root.add(&cell);
         }
-        if images.len() > VISIBLE {
-            let more = Text::new(&self.app, format!("+{} more", images.len() - VISIBLE)).wrap(WrapMode::None);
-            self.band_root.add(
-                &View::new(&self.app)
-                    .width(8)
-                    .height(height)
-                    .shrink(1.0)
-                    .align_items(Align::Center)
-                    .justify(Justify::Center)
-                    .child(&more),
-            );
-            self.texts.borrow_mut().push(more);
-        }
-        *self.rendered.borrow_mut() = Some((images, (cols, rows)));
+        *self.rendered.borrow_mut() = Some((images, (cols, rows, content)));
         self.sync_root();
     }
 
     /// The column is visible exactly when one of its two rows is.
     fn sync_root(&self) {
         let band_shown = self.rendered.borrow().as_ref().is_some_and(|(images, _)| !images.is_empty());
+        self.strip_box.visible(self.strip_shown.get());
         self.root.visible(self.strip_shown.get() || band_shown);
     }
 
@@ -189,13 +193,13 @@ impl Images {
     /// Every source resolves through the one preview cache (`acquireImagePreview`):
     /// a source is loaded at most once while it stays in the row, and the bytes
     /// are released with the row when the row is cleared.
-    fn show(&self, cell: &View, uri: &str, rows_total: u16, max_band: u16) {
+    fn show(&self, cell: &View, uri: &str, layout: Layout) {
         if is_session_data_image_uri(uri) {
-            place(&self.app, cell, data_uri(uri).as_deref(), &self.texts, uri, rows_total, max_band);
+            place(&self.app, cell, data_uri(uri).as_deref(), &self.texts, uri, layout);
             return;
         }
         if let Some(bytes) = self.previews.borrow().get(uri) {
-            place(&self.app, cell, Some(bytes), &self.texts, uri, rows_total, max_band);
+            place(&self.app, cell, Some(bytes), &self.texts, uri, layout);
             return;
         }
         if let Some(hash) = media_hash(uri) {
@@ -205,7 +209,7 @@ impl Images {
             let texts = self.texts.clone();
             self.app.spawn(async move { client.experimental_media_get(&input).await }, move |_, result| {
                 let bytes = result.ok().map(|bytes| bytes.to_vec()).filter(|bytes| sniff_image_mime(bytes).is_some());
-                place(&app, &cell, bytes.as_deref(), &texts, &uri, rows_total, max_band);
+                place(&app, &cell, bytes.as_deref(), &texts, &uri, layout);
                 if let Some(bytes) = bytes {
                     previews.borrow_mut().insert(uri, bytes);
                 }
@@ -225,7 +229,7 @@ impl Images {
                 },
                 move |_, loaded| {
                     let bytes = loaded.map(|image| image.bytes);
-                    place(&app, &cell, bytes.as_deref(), &texts, &uri, rows_total, max_band);
+                    place(&app, &cell, bytes.as_deref(), &texts, &uri, layout);
                     if let Some(bytes) = bytes {
                         previews.borrow_mut().insert(uri, bytes);
                     }
@@ -235,19 +239,11 @@ impl Images {
         }
         // A local file: bounded and sniffed like the TS `localImageDataUri`.
         let bytes = local_image_data_uri(uri).and_then(|data| data_uri(&data));
-        place(&self.app, cell, bytes.as_deref(), &self.texts, uri, rows_total, max_band);
+        place(&self.app, cell, bytes.as_deref(), &self.texts, uri, layout);
     }
 }
 
-fn place(
-    app: &App,
-    cell: &View,
-    bytes: Option<&[u8]>,
-    texts: &RefCell<Vec<Text>>,
-    uri: &str,
-    rows_total: u16,
-    max_band: u16,
-) {
+fn place(app: &App, cell: &View, bytes: Option<&[u8]>, texts: &RefCell<Vec<Text>>, uri: &str, layout: Layout) {
     cell.clear();
     // Over the inline pixel budget the payload is refused before decoding,
     // as in the TS fork (`probeSessionImage` / `inlineImageBudgetExceeded`).
@@ -261,14 +257,19 @@ fn place(
     // extract): every renderable stays under the paint cap while the stack
     // reproduces the whole image at full width. Bytes no header names are no
     // preview (the decoder would only paint an empty view).
-    let bands = slice_rows(rows_total, max_band);
-    let pixel_height = bytes.and_then(opencode_plugin::abi::image_size).map(|(_, height)| height).unwrap_or(0);
-    if pixel_height == 0 {
+    let size = bytes.and_then(opencode_plugin::abi::image_size);
+    let Some((width, pixel_height)) = size else {
         let text = Text::new(app, "No preview");
         cell.add(&text);
         texts.borrow_mut().push(text);
         return;
-    }
+    };
+    // The header gives the true aspect: the row is as tall as the full width asks. This also
+    // corrects a source whose size was unknown when the row was laid out (a `media:` ref, a
+    // local file or a remote image: the 16:9 placeholder height until its bytes arrived).
+    let rows_total = preview_height_aspect(layout.rows, layout.columns, Some((width, pixel_height)), layout.aspect);
+    cell.height(rows_total);
+    let bands = slice_rows(rows_total, layout.max_band);
     let pixels = pixel_bands(pixel_height, &bands);
     for (index, band_rows) in bands.iter().enumerate() {
         let band = View::new(app).width(Length::Percent(100.0)).height(*band_rows).shrink(1.0);
@@ -276,11 +277,8 @@ fn place(
             ImageView::new(app).fit(ImageFit::Fill).width(Length::Percent(100.0)).height(Length::Percent(100.0));
         match bytes.map(|bytes| image.load(bytes)) {
             Some(Ok(image)) => {
-                if pixel_height > 0 {
-                    let (top, height) = pixels[index];
-                    let width = opencode_plugin::abi::image_size(bytes.unwrap()).map(|(w, _)| w).unwrap_or(0);
-                    image.crop(Some(opentui::native::Crop { left: 0, top, width, height }));
-                }
+                let (top, height) = pixels[index];
+                image.crop(Some(opentui::native::Crop { left: 0, top, width, height }));
                 band.add(&image);
                 cell.add(&band);
             }
@@ -436,9 +434,10 @@ pub fn preview_height_aspect(
     cell_aspect: f64,
 ) -> u16 {
     let minimum = 1u16.max(terminal_height).min(6);
+    // The TS defaults: an unmeasured source counts as 16:9 and a cell aspect of 2.
     let aspect = match size {
         Some((w, h)) if w > 0 && h > 0 && cell_aspect > 0.0 => f64::from(w) / f64::from(h) * cell_aspect,
-        _ => 1.0,
+        _ => (16.0 / 9.0) * if cell_aspect > 0.0 { cell_aspect } else { 2.0 },
     };
     let bound = (available_columns as u32 * 6).max(u32::from(minimum));
     let wanted = (f64::from(available_columns.max(1)) / aspect).round() as u32;
@@ -1211,10 +1210,10 @@ mod tests {
     fn preview_height_follows_the_width() {
         // 16:9 at 32 columns, cell aspect 2: round(32 / (16/9*2)) = 9, bound 192.
         assert_eq!(preview_height(24, 32, Some((16, 9))), 9);
-        // Unmeasured falls back to aspect 1: round(32/1) = 32, bound 192.
-        assert_eq!(preview_height(24, 32, None), 32);
-        // Minimum is min(6, terminal height); the wanted height (32) wins over it.
-        assert_eq!(preview_height(3, 32, None), 32);
+        // Unmeasured counts as 16:9 (the TS defaults), so it sizes like Some((16, 9)).
+        assert_eq!(preview_height(24, 32, None), 9);
+        // Minimum is min(6, terminal height); the wanted height (9) wins over it.
+        assert_eq!(preview_height(3, 32, None), 9);
         // Absurd aspect is bounded by columns*6.
         assert_eq!(preview_height(24, 10, Some((1, 100))), 60);
     }

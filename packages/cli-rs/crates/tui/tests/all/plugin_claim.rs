@@ -4,6 +4,8 @@
 use crate::support::model::{self, Failure, Model, Rng};
 use crate::support::{self, Harness};
 
+use base64::Engine;
+
 use std::cell::{Cell, RefCell};
 use std::collections::HashSet;
 use std::rc::Rc;
@@ -1257,8 +1259,10 @@ fn a_claimed_call_waiting_on_a_permission_is_viewed_with_it() {
 
 #[test]
 fn a_claimed_call_keeps_its_images_below_the_claim() {
-    // A 1x1 PNG.
-    let png = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8DwHwAFBQIAX8jx0gAAAABJRU5ErkJggg==";
+    // A wide PNG (64x1): a full-width preview at the 91-column row is one 6-row band stack, so the
+    // claim card stays on the screen above it.
+    let png =
+        base64::engine::general_purpose::STANDARD.encode(crate::plugin_limits::png(64, 1, |_, _| [255, 0, 0, 255]));
     let shot = |name: &str| json!({ "type": "file", "uri": format!("data:image/png;base64,{png}"), "mime": "image/png", "name": name });
     let shots = [shot("a.png"), shot("b.png"), shot("c.png"), shot("d.png")];
     let line = "probe call_1 Completed permission false base -";
@@ -1267,26 +1271,35 @@ fn a_claimed_call_keeps_its_images_below_the_claim() {
     let output = "done call_1\na.png\nb.png\nc.png\nd.png";
     world.finished_call("call_1", "probe", &shots);
     world.draws("call_1", line, Some(output));
-    let screen = world.frame().text();
+    // A full-width preview row is a band stack: the 64x1 image at 91 columns is one 6-row band,
+    // so a call with four shots paints four of them (24 block rows).
+    let blocks = |screen: &str| screen.lines().filter(|line| line.contains('█')).count();
     let below = |screen: &str, row: &str| {
         let at = |text: &str| screen.lines().position(|line| line.contains(text));
-        matches!((at(row), at("+1 more")), (Some(row), Some(more)) if more > row)
+        matches!((at(row), at("█")), (Some(row), Some(image)) if image > row)
     };
+    let screen = world.frame().text();
     assert!(below(&screen, line), "no images below the claim's tree:\n{screen}");
-    assert_eq!(screen.matches("+1 more").count(), 1, "{screen}");
+    assert_eq!(blocks(&screen), 24, "{screen}");
 
     DECLINE.with_borrow_mut(|decline| decline.insert("call_2".to_owned()));
     world.finished_call("call_2", "probe", &shots);
     DECLINE.with_borrow_mut(HashSet::clear);
     let screen = world.frame().text();
-    let host = screen.lines().skip_while(|row| !row.contains("+1 more")).skip(1).collect::<Vec<_>>().join("\n");
+    let host = screen.lines().skip_while(|row| !row.contains("✓ probe")).collect::<Vec<_>>().join("\n");
     assert!(below(&host, "✓ probe") && !host.contains("call_2"), "declined:\n{screen}");
-    assert_eq!(screen.matches("+1 more").count(), 2, "once each call:\n{screen}");
+    // The declined call keeps its own four shots (24 block rows under its row); the claim's stay above.
+    assert_eq!(blocks(&host), 24, "once for this call:\n{screen}");
+    assert!(blocks(&screen) > blocks(&host), "the claim's shots stay above:\n{screen}");
+
+    // The first world's mounts stay in the claim ledger while the value lives; drop it so the next
+    // world's mount lookup cannot pick this world's (now off-screen) copy of call_1.
+    drop(world);
 
     let world = World::rules(ungrouped(), false);
     world.finished_call("call_1", "probe", &shots);
     world.draws("call_1", line, Some(output));
-    assert!(!world.frame().text().contains("more"), "{}", world.frame().text());
+    assert!(!world.frame().text().contains('█'), "no previews while previews are off:\n{}", world.frame().text());
 }
 
 /// Claims `nest` calls with a card whose body is a memo holding a memo, and `sibling` calls with [`probe`].
